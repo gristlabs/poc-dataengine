@@ -1,0 +1,391 @@
+import {IDatabase, InMemoryDatabase} from './Database';
+import {Edge, MemoryGraph, Graph} from './Graph';
+import {depsQuery, triggerQuery, Union} from './Queries';
+import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
+import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCol} from './types';
+import {Dictionary, IDictionary, ref} from './utils';
+import assert from 'assert';
+import {from} from 'fromit';
+
+interface Options {
+  db?: IDatabase;
+  queue?: FormulaQueue;
+  graph?: Graph;
+}
+
+/**
+ * Main component that is responsible for applying actions and resolving formulas. But it can
+ * work with changes done offline.
+ */
+export class Engine {
+  private graph: CellGraph;
+  private formulas = new Dictionary<Column, string>();
+  private refs = new Dictionary<Column, string>();
+  private lookups = new Dictionary<Column, Column>();
+  private db: IDatabase;
+  private queue: FormulaQueue;
+  private log: Action[] = [];
+
+  constructor(public options?: Options) {
+    // Wire up any injected dependencies. By default use in memory structures.
+    this.db = options?.db ?? new InMemoryDatabase();
+    this.graph = new CellGraph(options?.graph ?? new MemoryGraph());
+    this.queue = options?.queue ?? new FormulaQueue(this.graph);
+
+    // Read schema from db.
+    for (const table of this.db.tables()) {
+      for (const column of this.db.columns(table)) {
+        if (column.formula) {
+          this.formulas.set([table, column.colId], column.formula);
+        }
+        if (column?.type.startsWith("Ref")) {
+          const otherTable = column.type.split(':')[1];
+          this.refs.set([table, column.colId], otherTable);
+        }
+        if (column?.type.startsWith("Lookup")) {
+          const otherTable = column.type.split(':')[1];
+          const otherColumn = column.type.split(':')[2];
+          this.lookups.set([table, column.colId], [otherTable, otherColumn]);
+        }
+      }
+    }
+  }
+
+  public apply(action: Action) {
+    const actionName = action[0];
+    if (actionName in this) {
+      (this as any)[action[0]](action);
+    } else {
+      this.db.apply(action);
+    }
+
+    this.log = [action];
+    this.recalculate();
+    return this.log;
+  }
+
+  public recalculate() {
+    // Now invalidate everything.
+    this.invalidate();
+    // This is just a sanity check, the main validation is in the graph which detects a cycle.
+    let max = 1000;
+    // Now bring everything up to date.
+    while (max-- > 0) {
+      // Get the next formula to invalidate.
+      const formulaCell = this.queue.next();
+      if (!formulaCell) {
+        // Nothing to do.
+        break;
+      }
+      const code = this.formulas.get(Column(...formulaCell));
+      if (!code) {
+        // This is not a formula column, skip it.
+        this.queue.done(formulaCell);
+        continue;
+      };
+      // Prepare the "engine" where we will evaluate the formula.
+      // First is an evaluator.
+      const formulaC = new Formula(code);
+      // Next the scope (with all the dependencies).
+      const scope = new Scope();
+      scope.cell = formulaCell;
+      // Copy schema (TODO: it should just read from the database).
+      scope.refs = this.refs;
+      scope.lookups = this.lookups;
+      // Fill up all dependencies and mark relations as resolved. We hope that there are no
+      // more dependencies. // TODO: clear dependencies.
+      scope.populate(this.graph.resolve(this.db, formulaCell));
+      // Create a row representation (the rec in the formula).
+      const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
+      // Evaluate the formula, result is either a value or an information that we need to
+      // resolve some dependencies.
+      const result = formulaC.eval(rec);
+      if (result instanceof Needs) {
+        const listener: Column = Column(...formulaCell)
+        const dependency: Column = Column(...result.cell);
+        const relation = result.cell[2];
+        // Update the graph.
+        this.graph.triggerBy(listener, dependency, relation);
+        // And mark this cell as not resolved.
+        this.queue.invalidate(formulaCell);
+        continue;
+      } else {
+        assert(typeof result === 'object');
+        assert(result);
+        assert(result instanceof Update);
+        // We have a value (and potentially other updates, from Lookups).
+        const update: Update = result as any;
+        // Mark cell as done.
+        this.queue.done(formulaCell);
+        // And apply the updates to the database.
+        for (const action of update.actions) {
+          this.db.apply(action);
+        }
+        // Remember actions (just to report them back).
+        this.log.push(...update.actions);
+        // And invalidate everything once again if we have changed something (update actions could be noop).
+        this.invalidate();
+        continue;
+      }
+    }
+
+    // Sanity check for tests.
+    if (max <= 0) {
+      throw new Error('Too many iterations');
+    }
+  }
+
+  /**
+   * Reads all changed cells from the database and marks all theirs listeners as dirty.
+   */
+  private invalidate() {
+    for (const cell of this.db.changes()) {
+      for (const listener of this.graph.cellListeners(this.db, cell)) {
+        this.queue.invalidate(listener);
+      }
+    }
+    this.db.clear();
+  }
+
+  ///////////////////////////   Actions implementation  ///////////////////////////
+
+  private AddTable(action: AddTable) {
+    this.db.addTable(action[1]);
+  }
+
+  private AddColumn(action: AddColumn) {
+    const [_, tableId, columnId, type, formula] = action;
+    this.db.addColumn(tableId, columnId, type, formula);
+    if (formula) {
+      this.formulas.set([tableId, columnId], formula ?? '');
+    }
+    // If this is ref remember it
+    // TODO, schema should be handled differently.
+    if (type && type.startsWith("Ref")) {
+      const table = type.split(':')[1];
+      this.refs.set([tableId, columnId], table);
+    }
+    if (type && type.startsWith("Lookup")) {
+      const table = type.split(':')[1];
+      const column = type.split(':')[2];
+      this.lookups.set([tableId, columnId], [table, column]);
+    }
+  }
+
+  private AddRecord(action: AddRecord) {
+    const rowId = this.db.apply(action);
+    assert(rowId !== undefined);
+    action[2] = rowId;
+    // Invalidate all cells in that row.
+    for (const columns of this.formulas.keys()) {
+      if (columns[0] === action[1]) {
+        this.queue.invalidate([columns[0], columns[1], rowId]);
+      }
+    }
+  }
+}
+
+
+interface State {
+  indegree: number | null;
+  status: 'invalidated' | 'inprogress';
+}
+
+/**
+ * Recalc table. A live queue of all cells formulas that need to be recalculated.
+ */
+export class FormulaQueue {
+  constructor(
+    private graph: Graph,
+    private data: IDictionary<Cell, State> = new Dictionary()) {
+    this.graph = new CellGraph(graph);
+  }
+
+
+  /**
+   * Invalidates a single formula cell and all its direct listeners.
+   */
+  public invalidate(cell: Cell) {
+    // If we are already invalidated, nothing to do.
+    if (this.state(cell) === 'invalidated') return;
+
+    // If we are in progress, we don't update the indegree of our listeners.
+    const wasInProgress = this.state(cell) === 'inprogress';
+
+    // Calculate indegree of this cell.
+    let indegree = 0;
+    // Here we have a shortcut. We use column level dependencies only to order
+    // the cells in the queue. We don't need to know the exact dependencies.
+    // TODO: Prove that it is wrong
+    // TODO: Put this in database.
+    for (const dep of this.graph.columnDependencies(Column(...cell))) {
+      indegree += from(this.data.keys()).filter(c => sameCol(c, dep)).count();
+    }
+    this.data.set(cell, {indegree, status: 'invalidated'});
+    if (wasInProgress) {
+      return;
+    }
+    // Increase indegree of all cells that listen to changes from this cell.
+    for (const dep of from(this.graph.columnListeners(Column(...cell)))) {
+      for (const c of from(this.data.keys()).filter(c => sameCol(c, dep))) {
+        const s = this.data.get(c)!;
+        // If the cell is not invalidated, do nothing. It will be invalidated when this cell
+        // will be processed (or not if the data won't change).
+        if (s.status !== 'invalidated') continue;
+        // But if the cell is queued, we need to update its indegree.
+        s.indegree = (s.indegree ?? 0) + 1;
+        this.data.set(c, s);
+      }
+    }
+  }
+
+  public next() {
+    // If we don't have any things yet return undefined.
+    if (this.data.size() === 0) return undefined;
+
+    // Return cell that has inprogress status.
+    const cell = from(this.data.keys()).filter(c => this.state(c) === 'inprogress').first();
+    if (cell) {return cell;}
+
+    // Return first cell that has indegree 0 and is invalidated.
+    const next = from(this.data).filter(([_, v]) => v.status === 'invalidated' && v.indegree === 0).first();
+    if (next) {
+      const [cell, state] = next;
+      state.status = 'inprogress';
+      this.data.set(cell, state);
+      return cell;
+    }
+
+    throw new Error('Cycle detected');
+  }
+
+  public done(cell: Cell) {
+    // Sort all invalidated cells that depend on this cell, by decreasing indegree.
+    for (const dep of this.graph.columnListeners(Column(...cell))) {
+      // We are just using columns here, don't need to resolve cells individually
+      for (const c of from(this.data.keys()).filter(c => sameCol(c, dep))) {
+        const s = this.data.get(c)!;
+        if (s.status !== 'invalidated') continue;
+        s.indegree = (s.indegree ?? 0) - 1;
+        this.data.set(c, s);
+      }
+    }
+    this.data.delete(cell);
+  }
+
+
+  /////////////////////// Not important stuff ///////////////////////
+
+  public static schema = {
+    keys: [{name: 'tableId', type: 'string'}, {name: 'columnId', type: 'string'}, {name: 'rowId', type: 'number'}],
+    values: [{name: 'indegree', type: 'number'}, {name: 'status', type: 'string'}],
+  }
+
+  private state(cell: Cell) {
+    return this.data.get(cell)?.status;
+  }
+
+  public toString() {
+    return from(this.data).map(([c, s]) => `${c} ${s.indegree} ${s.status}`).join('\n');
+  }
+}
+
+/**
+ * Wrapper for the Graph object, that reads concrete rowIds from the database.
+ */
+export class CellGraph implements Graph {
+  constructor(private inner: Graph = new MemoryGraph()) {
+  }
+
+  /////////////////// Graph implementation ///////////////////////
+
+  triggerListeners(data: Column): Edge[] {
+    return this.inner.triggerListeners(data);
+  }
+  columnListeners(data: Column): Column[] {
+    return this.inner.columnListeners(data);
+  }
+  dependencies(listener: Column): Edge[] {
+    return this.inner.dependencies(listener);
+  }
+  triggerBy(listener: Column, data: Column, relation?: Expression | undefined): void {
+    this.inner.triggerBy(listener, data, relation);
+  }
+  columnDependencies(node: Column): Column[] {
+    return this.inner.columnDependencies(node);
+  }
+
+  /////////////////// Extra methods ///////////////////////
+
+  /**
+   * Converts trigger column dependents (columns that should be invalidated) to cells, using
+   * UserTables.
+   */
+  public *cellListeners(db: IDatabase, cell: Cell): Iterable<Cell> {
+    const self = this;
+    function* queries() {
+      for (const listener of self.inner.triggerListeners(Column(...cell))) {
+        const query = triggerQuery(listener.column, listener.relation);
+        yield query;
+      }
+    }
+    const query = new Union(Array.from(queries()));
+    if (!query.pipes.length) return;
+    const result = db.query(query, {rowId: cell[2]});
+    for (const row of result) {
+      const column = row['column'];
+      assert(column);
+      const id = row['id'];
+      assert(id);
+      const tableId = column.split('.')[0];
+      const colId = column.split('.')[1];
+      yield [tableId, colId, id];
+    }
+  }
+
+  /**
+   * Returns all relations that we need to evaluate a formula. Returns just the expression, not the actual cells.
+   * We need this to know if the data for a formula is resolved already.
+   */
+  public *dependenciesRelations(cell: Cell): Iterable<CellExp> {
+    for (const listener of this.inner.dependencies(Column(...cell))) {
+      const relCel = CellExp(listener.column[0], listener.column[1], listener.relation);
+      yield relCel;
+    }
+  }
+
+  /**
+   * Converts trigger column dependencies (columns that we use in a formula) to cells, using
+   * UserTables.
+   */
+  public *cellDependencies(db: IDatabase, cell: Cell): Iterable<CellWithData> {
+    const queries = from(this.inner.dependencies(Column(...cell))).map(dep => {
+      return depsQuery(dep.column, dep.relation);
+    });
+    const query = new Union(Array.from(queries));
+    if (!query.pipes.length) return;
+    const result = db.query(query, {rowId: cell[2]});
+    for (const row of result) {
+      const column = row['column'];
+      const id = row['id'];
+      assert(column);
+      assert(column.includes('.'));
+      const tableId = column.split('.')[0];
+      const colId = column.split('.')[1];
+      const value = row['value'];
+      yield [tableId, colId, id, value];
+    }
+  }
+
+  /**
+   * Before evaluating a formula we need to have access to all data it would need. This method
+   * returns list of dependencies that the formula has and all data that we have for them. It is
+   * used primarily to fill up the scope (the model where we evaluate the formula).
+   */
+  public resolve(db: IDatabase, cell: Cell): ResolveResult {
+    return {
+      cells: Array.from(this.dependenciesRelations(cell)),
+      values: Array.from(this.cellDependencies(db, cell)),
+    }
+  }
+}
