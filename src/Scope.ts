@@ -10,6 +10,10 @@ export class Needs {
   }
 }
 
+export class Uses extends Needs {
+
+}
+
 export class Update {
   constructor(public actions: Action[]) {
   }
@@ -48,8 +52,8 @@ export class DynamicRec {
     public tableId: string,
     public rowId: number,
     public rowExp: Expression = 'n') {
-      assert(tableId);
-      assert(scope);
+    assert(tableId);
+    assert(scope);
   }
   public compile(): any {
     return new Proxy(this, {
@@ -86,6 +90,48 @@ export class DynamicRec {
   }
 }
 
+function tableProxy(record: DynamicRec) {
+  return new Proxy({}, {
+    get: (target, table: string) => {
+      // We only support one operation for now lookupOne.
+      return {
+        lookupOne: (column: string, filter: string) => {
+          const scope = record.scope;
+          // We are executed in the context of a cell.
+          const [myTable, myColumn] = scope.cell;
+          // We are searching for a cell in the 'table' in a column 'column' with a value 'filter'.
+          const lookedUpColumn: Column = [table, column];
+          // Report dependencies that we need.
+          // First one is the dependency on all cells that we will look up
+          // that have value 'filter' in column 'column'.
+          const depsByFilter = CellExp(...lookedUpColumn, // Dependency on the external column
+            CellFilter(...lookedUpColumn, // In row where the external column has a value
+              CellExp(myTable, myColumn + '_filter', record.rowExp) // that can be read from _filter column in my row.
+            )
+          );
+          // Second one is a dependency on a cell that we found previously and stored in current row in current column.
+          const depsByResolved = CellExp(lookedUpColumn[0], lookedUpColumn[1], CellExp(myTable, myColumn, record.rowExp));
+          // If those dependency weren't resolved, throw the Needs exception.
+          if (!scope.resolved.has(depsByFilter)) {
+            throw new Needs(depsByFilter);
+          } else if (!scope.resolved.has(depsByResolved)) {
+            throw new Needs(depsByResolved);
+          }
+          // They were resolved. So now it is safe to find the row id using the filter (filter is passed by the
+          // formula and was read from the _filter column).
+          for (const [dataCell, value] of scope.data) {
+            if (sameCol(dataCell, lookedUpColumn) && value === filter) {
+              return dataCell[2];
+            }
+          }
+          // No lack, return 0.
+          return 0;
+        }
+      }
+    }
+  });
+}
+
 
 export class Formula {
   constructor(public code: string) {
@@ -94,54 +140,11 @@ export class Formula {
   public eval(record: DynamicRec): any {
     record.scope.log = [];
     try {
-      // Leave rec in the scope, so that eval can see it.
+      // Leave rec and table in scope, so that eval can use them.
       const rec = record.compile();
-      let result: any;
-      result = eval(this.code) ?? null;
-
-      const scope = record.scope;
-      const cell = record.scope.cell;
-      // Lookup formulas are different, they resolve only filters, and the actual value
-      // is looked up. Filter is stored in a separate cell called <column>_filter and it is used
-      // only for dependency tracking.
-      if (cell && scope.lookups.has(Column(...cell))) {
-        // Make sure we have dependencies
-        // First one is a filter dependency on the column.
-        const external = scope.lookups.get(Column(...cell))!;
-        const filter = result;
-        const depsByFilter = CellExp(external[0], external[1], CellFilter(external[0], external[1], filter));
-        const depsByResolved = CellExp(external[0], external[1], CellExp(scope.cell[0], scope.cell[1], record.rowExp));
-        // If we weren't resolved, throw those dependencies.
-        if (!scope.resolved.has(depsByFilter)) {
-          throw new Needs(depsByFilter);
-        }
-        if (!scope.resolved.has(depsByResolved)) {
-          throw new Needs(depsByResolved);
-        }
-        // We have everything, we can now resolve the actual value.
-        const actions: Action[] = [];
-        // Action to update filter.
-        actions.push(['UpdateRecord', cell[0], cell[2], {[cell[1] + '_filter']: result}]);
-        let found = false;
-        // And now find the actual value in the loaded data.
-        for (const [dataCell, value] of scope.data) {
-          if (sameCol(dataCell, external) && value === result) {
-            actions.push(['UpdateRecord', cell[0], cell[2], {[cell[1]]: dataCell[2]}]);
-            found = true;
-            break; // For now we have lookupOne.
-          }
-        }
-        if (!found) {
-          actions.push(['UpdateRecord', cell[0], cell[2], {[cell[1]]: 0}]);
-        }
-        return new Update(actions);
-      }
-      if (cell) {
-        return new Update([['UpdateRecord', cell[0], cell[2], {[cell[1]]: result}]]);
-      } else {
-        return result;
-      }
-
+      const table = tableProxy(record);
+      const result = eval(this.code) ?? null;
+      return result;
     } catch (e) {
       if (e instanceof Needs) {
         return e;

@@ -183,8 +183,8 @@ class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
   constructor(private db: SqlDatabase, private name: string, private schema: Schema) {
   }
   set(key: K, value: any): void {
-    const keys = from(this.schema.keys).map(({name}) => name).toArray();
-    const columns = from(this.schema.keys).concat(this.schema.values).map(({name}) => name).join(', ');
+    const keys = this.schema.keys.map(({name}) => name);
+    const columns = this.schema.keys.concat(this.schema.values).map(({name}) => name).join(', ');
     const values = key.map(escape);
     for (const {name, type} of this.schema.values) {
       values.push(escape(value[name]));
@@ -207,17 +207,17 @@ class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
       return undefined;
     } else {
       const values = this.schema.values.map(({name}) => name);
-      const filter = from(this.schema.keys).map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
+      const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
       return this.db.query(`SELECT ${values} FROM ${this.name} WHERE ${filter}`)[0];
     }
   }
   has(key: K): boolean {
-    const filter = from(this.schema.keys).map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
+    const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
     const query = `SELECT COUNT(1) as cnt FROM ${this.name} WHERE ${filter} LIMIT 1`;
     return this.db.query(query)[0].cnt > 0;
   }
   delete(key: K): void {
-    const filter = from(this.schema.keys).map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
+    const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
     const query = `DELETE FROM ${this.name} WHERE ${filter}`;
     this.db.sql(query);
   }
@@ -226,12 +226,12 @@ class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
     this.db.sql(query);
   }
   keys(): Iterable<K> {
-    const filter = from(this.schema.keys).map(({name}) => name).join(', ');
+    const filter = this.schema.keys.map(({name}) => name).join(', ');
     const query = `SELECT ${filter} FROM ${this.name}`;
     return from(this.db.query(query)).map(row => this.schema.keys.map(({name}) => row[name]) as any);
   }
   values(): Iterable<V> {
-    const filter = from(this.schema.values).map(({name}) => name).join(', ');
+    const filter = this.schema.values.map(({name}) => name).join(', ');
     const query = `SELECT ${filter} FROM ${this.name}`;
     return this.db.query(query);
   }
@@ -242,7 +242,7 @@ class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
     const query = `SELECT * FROM ${this.name}`;
     const rows = this.db.query(query);
     for (const row of rows) {
-      const key: any = from(this.schema.keys).map(({name}) => row[name]).toArray();
+      const key: any = this.schema.keys.map(({name}) => row[name]);
       const obj: any = {};
       this.schema.values.forEach(({name}) => obj[name] = row[name]);
       yield [key, obj];

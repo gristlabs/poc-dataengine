@@ -1,5 +1,4 @@
-import assert from 'assert';
-import {Cell, CellExp, $col, $row, $table, isCellExp, isFilterExp as isFilterExp, Expression, isConstant, CellFilter, RowExp, Column} from './types';
+import {isCellExp, isFilterExp as isFilterExp, Expression, isConstant, RowExp, Column} from './types';
 
 // Here is sample graph for a formula F = $A.B.C
 // Here is how we store dependencies:
@@ -28,25 +27,18 @@ export function triggerQuery(column: Column, relation: Expression) {
 export function revert(exp: Expression, parents: RowExp[] = []): Expression {
   if (exp === 'n') {
     return 'n';
-  } else if (typeof exp === 'number') {
-    return exp;
   } else if (isCellExp(exp) || isFilterExp(exp)) {
     const [table, col, row] = exp;
     if (isCellExp(row) || isFilterExp(row)) {
       return revert(row, [exp, ...parents]);
     } else {
-
       function invert(exp: RowExp, parents: RowExp[]): RowExp {
-        const row = parents.length ? invert(parents.shift()!, parents) : exp[2];
+        const row = parents.length ? invert(parents[0], parents.slice(1)) : 'n';
         if (isCellExp(exp)) {
-          return [exp[0], exp[1], row];
-        } else if (isFilterExp(exp)) {
           return [exp[0], exp[1], row, 'f'];
+        } else if (isFilterExp(exp)) {
+          return [exp[0], exp[1], row];
         } else throw new Error('Invalid expression');
-      }
-      if (parents.length !== 0) {
-        parents[0] = [...parents[0]];
-        parents[0][2] = row;
       }
       return invert(exp, parents);
     }

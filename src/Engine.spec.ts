@@ -6,12 +6,12 @@ import {createMultiKeyDict, DbGraph, SqlDatabase} from './SqlDatabase';
 import {CellExp} from './types';
 
 test("parts of engine works individually", () => {
-  const db = new InMemoryDatabase();
-  const t = db.addTable("Table1");
+  const db = new SqlDatabase();
+  db.addTable("Table1");
   db.addColumn("Table1", "A", "Int");
   db.addColumn("Table1", "B", "Int");
   db.addColumn("Table1", "C", "Int", "rec.A + rec.B");
-  db.addColumn("Table1", "D", "Int", "rec.A + rec.B + rec.B + rec.C");
+  db.addColumn("Table1", "D", "Int", "rec.B + rec.B + rec.C");
   db.apply(["AddRecord", "Table1", 1, {A: 1, B: 2}]);
 
   // Create a graph - a central point to organize everything.
@@ -38,6 +38,9 @@ test("parts of engine works individually", () => {
   queue.invalidate(['Table1', 'C', 1]);
   queue.invalidate(['Table1', 'D', 1]);
 
+  // Now we have some info, next cell will be C1.
+  expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
+
   // Eval C formula so that we get some listeners.
   const formulaC = new Formula("rec.A + rec.B");
   let scope = new Scope();
@@ -46,7 +49,7 @@ test("parts of engine works individually", () => {
   expect(result).toStrictEqual(new Needs(CellExp('Table1', 'A', 'n')));
 
   // Add listeners to the graph.
-  graph.triggerBy(['Table1', 'C'], ['Table1', 'A'], result.cell[2]);
+  graph.triggerBy(['Table1', 'C'], ['Table1', 'A'], 'n');
 
   // Now we have some info, next cell will be C1.
   expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
@@ -57,8 +60,7 @@ test("parts of engine works individually", () => {
   result = formulaC.eval(rec);
   // This time we need B.
   expect(result).toStrictEqual(new Needs(CellExp('Table1', 'B', 'n')));
-  graph.triggerBy(['Table1', 'C'], ['Table1', 'B'], result.cell[2]);
-  queue.invalidate(['Table1', 'C', 1]);
+  graph.triggerBy(['Table1', 'C'], ['Table1', 'B'], 'n');
 
   // Fill once more
   scope.populate(graph.resolve(['Table1', 'C', 1]));
@@ -80,13 +82,12 @@ test("parts of engine works individually", () => {
   expect(queue.next()).toStrictEqual(['Table1', 'D', 1]);
 
   // Try to calculate this formula in column D.
-  const formulaD = new Formula("rec.A + rec.B + rec.B + rec.C");
+  const formulaD = new Formula("rec.B + rec.B + rec.C");
   scope = new Scope();
   rec = new DynamicRec(scope, "Table1", 1);
   result = formulaD.eval(rec);
-  expect(result).toStrictEqual(new Needs(CellExp('Table1', 'A', 'n')));
+  expect(result).toStrictEqual(new Needs(CellExp('Table1', 'B', 'n')));
   // We will skip ahead and add listeners to the graph.
-  graph.triggerBy(['Table1', 'D'], ['Table1', 'A'], 'n');
   graph.triggerBy(['Table1', 'D'], ['Table1', 'B'], 'n');
   graph.triggerBy(['Table1', 'D'], ['Table1', 'C'], 'n');
 
@@ -94,9 +95,9 @@ test("parts of engine works individually", () => {
   scope.populate(graph.resolve(['Table1', 'D', 1]));
 
   // And see if we now have a value.
-  expect(formulaD.eval(rec)).toStrictEqual(8);
+  expect(formulaD.eval(rec)).toStrictEqual(7);
   queue.done(['Table1', 'D', 1]);
-  db.apply(["UpdateRecord", "Table1", 1, {D: 8}]);
+  db.apply(["UpdateRecord", "Table1", 1, {D: 7}]);
   invalidate();
   expect(queue.next()).toBeUndefined();
 
@@ -123,9 +124,9 @@ test("parts of engine works individually", () => {
   scope = new Scope();
   scope.populate(graph.resolve(['Table1', 'D', 1]));
   rec = new DynamicRec(scope, "Table1", 1);
-  expect(formulaD.eval(rec)).toStrictEqual(10);
+  expect(formulaD.eval(rec)).toStrictEqual(8);
   queue.done(['Table1', 'D', 1]);
-  db.apply(["UpdateRecord", "Table1", 1, {D: 10}]);
+  db.apply(["UpdateRecord", "Table1", 1, {D: 8}]);
   invalidate();
 
   // And now we don't have anything to do.
@@ -133,6 +134,31 @@ test("parts of engine works individually", () => {
 
   db.close();
 });
+
+test("same formula as above but with assembled data engine", () => {
+  // This time use SqlDatabase.
+  const db = new SqlDatabase();
+  const engine = new Engine({db});
+  engine.apply(['AddTable', 'Table1']);
+  engine.apply(['AddColumn', 'Table1', 'A', 'Int']);
+  engine.apply(['AddColumn', 'Table1', 'B', 'Int']);
+  engine.apply(['AddColumn', 'Table1', 'C', 'Int', 'rec.A + rec.B']);
+  engine.apply(['AddColumn', 'Table1', 'D', 'Int', 'rec.B + rec.B + rec.C']);
+  let result = engine.apply(['AddRecord', 'Table1', null, {A: 1, B: 2}]);
+  expect(result).toEqual([
+    ['AddRecord', 'Table1', 1, {A: 1, B: 2}],
+    ['UpdateRecord', 'Table1', 1, {C: 3}],
+    ['UpdateRecord', 'Table1', 1, {D: 7}]
+  ]);
+  result = engine.apply(["UpdateRecord", "Table1", 1, {A: 2}]);
+  expect(result).toEqual([
+    ['UpdateRecord', 'Table1', 1, {A: 2}],
+    ['UpdateRecord', 'Table1', 1, {C: 4}],
+    ['UpdateRecord', 'Table1', 1, {D: 8}]
+  ]);
+  db.close();
+});
+
 
 test("engine works for simple formulas", () => {
   const db = new InMemoryDatabase();
@@ -194,16 +220,17 @@ test("engine works for lookups formulas", () => {
   engine.apply(['AddColumn', 'Users', 'Email', 'Text']);
   engine.apply(['AddTable', 'Logs']);
   engine.apply(['AddColumn', 'Logs', 'Email', 'Text']);
-  engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.Look.Name']);
-  engine.apply(['AddColumn', 'Logs', 'Look', 'Lookup:Users:Email', 'rec.Email']);
-  engine.apply(['AddColumn', 'Logs', 'Look_filter', 'Text']); // helper column, should be created automatically.
+  engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.User?.Name']);
+  // This is a default formula for lookups, it will be autogenerated.
+  engine.apply(['AddColumn', 'Logs', 'User', 'Lookup:Users:Email', 'table.Users.lookup("Email", rec.User_filter)']);
+  engine.apply(['AddColumn', 'Logs', 'User_filter', 'Text', 'rec.Email']); // helper column, should be created automatically.
 
   let result = engine.apply(['AddRecord', 'Users', null, {Name: 'jarek', Email: 'jarek@getgrist.com'}]);
   result = engine.apply(['AddRecord', 'Logs', null, {Email: 'jarek@getgrist.com'}]);
   expect(result).toEqual([
     ['AddRecord', 'Logs', 1, {Email: 'jarek@getgrist.com'}],
-    ['UpdateRecord', 'Logs', 1, {Look_filter: 'jarek@getgrist.com'}],
-    ['UpdateRecord', 'Logs', 1, {Look: 1}],
+    ['UpdateRecord', 'Logs', 1, {User_filter: 'jarek@getgrist.com'}],
+    ['UpdateRecord', 'Logs', 1, {User: 1}],
     ['UpdateRecord', 'Logs', 1, {UserName: 'jarek'}]
   ]);
 
@@ -223,7 +250,7 @@ test("engine works for advance lookups formulas", () => {
   engine.apply(['AddColumn', 'Logs', 'Email', 'Text']);
   engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.Look?.Name']);
   engine.apply(['AddColumn', 'Logs', 'Look', 'Lookup:Users:Email', 'rec.Email']);
-  engine.apply(['AddColumn', 'Logs', 'Look_filter', 'Text']); // helper column, should be created automatically.
+  engine.apply(['AddColumn', 'Logs', 'Look_filter', 'Text', 'rec.Email']); // helper column, should be created automatically.
 
   let result = engine.apply(['AddRecord', 'Users', null, {Name: 'jarek', Email: 'jarek@getgrist.com'}]);
   result = engine.apply(['AddRecord', 'Logs', null, {Email: 'jarek@getgrist.com'}]);
@@ -251,7 +278,6 @@ test("engine works for advance lookups formulas", () => {
   result = engine.apply(['AddRecord', 'Users', null, {Name: 'Bob', Email: 'bob@example.com'}]);
   expect(result).toEqual([
     ['AddRecord', 'Users', 2, {Email: 'bob@example.com', Name: 'Bob'}],
-    ['UpdateRecord', 'Logs', 1, {Look_filter: 'bob@example.com'}],
     ['UpdateRecord', 'Logs', 1, {Look: 2}],
     ['UpdateRecord', 'Logs', 1, {UserName: 'Bob'}]
   ]);
@@ -259,7 +285,6 @@ test("engine works for advance lookups formulas", () => {
   result = engine.apply(['UpdateRecord', 'Users', 2, {Email: 'bob2@example.com'}]);
   expect(result).toEqual([
     ['UpdateRecord', 'Users', 2, {Email: 'bob2@example.com'}],
-    ['UpdateRecord', 'Logs', 1, {Look_filter: 'bob@example.com'}],
     ['UpdateRecord', 'Logs', 1, {Look: 0}],
     ['UpdateRecord', 'Logs', 1, {UserName: null}]
   ]);
@@ -272,7 +297,6 @@ test("engine works for advance lookups formulas", () => {
   result = engine.apply(['UpdateRecord', 'Users', 2, {Name: 'Bob', Email: 'bob@example.com'}]);
   expect(result).toEqual([
     ['UpdateRecord', 'Users', 2, {Email: 'bob@example.com', Name: 'Bob'}],
-    ['UpdateRecord', 'Logs', 1, {Look_filter: 'bob@example.com'}],
     ['UpdateRecord', 'Logs', 1, {Look: 2}],
     ['UpdateRecord', 'Logs', 1, {UserName: 'Bob'}]
   ]);
@@ -290,8 +314,8 @@ test("engine works for parent formula", () => {
   engine.apply(['AddTable', 'Expanses']);
   engine.apply(['AddColumn', 'Expanses', 'Day', 'Numeric']);
   engine.apply(['AddColumn', 'Expanses', 'Amount', 'Numeric']);
-  engine.apply(['AddColumn', 'Expanses', 'Previous', 'Lookup:Expanses:Day', 'rec.Day - 1']);
-  engine.apply(['AddColumn', 'Expanses', 'Previous_filter', 'Numeric']);
+  engine.apply(['AddColumn', 'Expanses', 'Previous', 'Lookup:Expanses:Day']);
+  engine.apply(['AddColumn', 'Expanses', 'Previous_filter', 'Numeric', 'rec.Day - 1']);
   engine.apply(['AddColumn', 'Expanses', 'Cumulative', 'Numeric', 'rec.Previous ? (rec.Previous.Cumulative + rec.Amount) : rec.Amount']);
   let result = engine.apply(['AddRecord', 'Expanses', null, {Day: 1, Amount: 10}]);
   expect(result).toEqual([
@@ -302,11 +326,31 @@ test("engine works for parent formula", () => {
   ]);
   result = engine.apply(['AddRecord', 'Expanses', null, {Day: 2, Amount: 30}]);
   expect(result).toEqual([
-    [ 'AddRecord', 'Expanses', 2, { Amount: 30, Day: 2 } ],
-    [ 'UpdateRecord', 'Expanses', 2, { Previous_filter: 1 } ],
-    [ 'UpdateRecord', 'Expanses', 2, { Previous: 1 } ],
-    [ 'UpdateRecord', 'Expanses', 2, { Cumulative: 40 } ],
-    [ 'UpdateRecord', 'Expanses', 1, { Cumulative: 10 } ] // TODO: why this happens?
+    ['AddRecord', 'Expanses', 2, {Amount: 30, Day: 2}],
+    ['UpdateRecord', 'Expanses', 2, {Previous_filter: 1}],
+    ['UpdateRecord', 'Expanses', 2, {Previous: 1}],
+    ['UpdateRecord', 'Expanses', 2, {Cumulative: 40}],
+  ]);
+  result = engine.apply(['UpdateRecord', 'Expanses', 1, {Amount: 100}]);
+  expect(result).toEqual([
+    ['UpdateRecord', 'Expanses', 1, {Amount: 100}],
+    ['UpdateRecord', 'Expanses', 1, {Cumulative: 100}],
+    ['UpdateRecord', 'Expanses', 2, {Cumulative: 130}]
+  ]);
+  result = engine.apply(['RemoveRecord', 'Expanses', 1]);
+  expect(result).toEqual([
+    ['RemoveRecord', 'Expanses', 1],
+    ['UpdateRecord', 'Expanses', 2, {Previous: 0}],
+    ['UpdateRecord', 'Expanses', 2, {Cumulative: 30}]
+  ]);
+  result = engine.apply(['AddRecord', 'Expanses', 1, {Day: 1, Amount: 30}]);
+  expect(result).toEqual([
+    ['AddRecord', 'Expanses', 1, {Amount: 30, Day: 1}],
+    ['UpdateRecord', 'Expanses', 1, {Previous_filter: 0}],
+    ['UpdateRecord', 'Expanses', 1, {Previous: 0}],
+    ['UpdateRecord', 'Expanses', 1, {Cumulative: 30}],
+    ['UpdateRecord', 'Expanses', 2, {Previous: 1}],
+    ['UpdateRecord', 'Expanses', 2, {Cumulative: 60}]
   ]);
   db.close();
 });

@@ -2,10 +2,11 @@ import {IDatabase, InMemoryDatabase} from './Database';
 import {Edge, MemoryGraph, Graph} from './Graph';
 import {depsQuery, triggerQuery, Union} from './Queries';
 import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
-import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol} from './types';
+import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol, UpdateRecord} from './types';
 import {Dictionary, IDictionary, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
+import {DbGraph, SqlDatabase} from './SqlDatabase';
 
 interface Options {
   db?: IDatabase;
@@ -29,7 +30,7 @@ export class Engine {
   constructor(public options?: Options) {
     // Wire up any injected dependencies. By default use in memory structures.
     this.db = options?.db ?? new InMemoryDatabase();
-    this.graph = new CellGraph(options?.graph ?? new MemoryGraph(), this.db);
+    this.graph = new CellGraph(options?.graph ?? (this.db instanceof SqlDatabase ? new DbGraph(this.db) : new MemoryGraph()), this.db);
     this.queue = options?.queue ?? new FormulaQueue(this.graph);
 
     // Read schema from db.
@@ -110,19 +111,15 @@ export class Engine {
         this.queue.invalidate(formulaCell);
         continue;
       } else {
-        assert(typeof result === 'object');
-        assert(result);
-        assert(result instanceof Update);
+        const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], { [formulaCell[1]]: result }];
         // We have a value (and potentially other updates, from Lookups).
         const update: Update = result as any;
         // Mark cell as done.
         this.queue.done(formulaCell);
         // And apply the updates to the database.
-        for (const action of update.actions) {
           this.db.apply(action);
-        }
         // Remember actions (just to report them back).
-        this.log.push(...update.actions);
+        this.log.push(action);
         // And invalidate everything once again if we have changed something (update actions could be noop).
         this.invalidate();
         continue;
@@ -154,8 +151,20 @@ export class Engine {
   }
 
   private AddColumn(action: AddColumn) {
-    const [_, tableId, columnId, type, formula] = action;
-    this.db.addColumn(tableId, columnId, type, formula);
+    const [_, tableId, columnId, type, formulaArg] = action;
+    let formula = formulaArg;
+    if (type && type.startsWith("Lookup")) {
+      const table = type.split(':')[1];
+      const column = type.split(':')[2];
+      this.lookups.set([tableId, columnId], [table, column]);
+      // Create a default formula, this is basically dummy formula, as we don't need
+      // to evaluate it in the engine, but we need a dependency in a graph on _filter column.
+      formula = `table.${table}.lookupOne("${column}", rec.${columnId}_filter)`;
+
+      // This is lookup, it also has a order-dependency on all looked up columns.
+      this.graph.triggerBy
+    } 
+
     if (formula) {
       this.formulas.set([tableId, columnId], formula ?? '');
     }
@@ -165,11 +174,7 @@ export class Engine {
       const table = type.split(':')[1];
       this.refs.set([tableId, columnId], table);
     }
-    if (type && type.startsWith("Lookup")) {
-      const table = type.split(':')[1];
-      const column = type.split(':')[2];
-      this.lookups.set([tableId, columnId], [table, column]);
-    }
+    this.db.addColumn(tableId, columnId, type, formula);
   }
 
   private AddRecord(action: AddRecord) {
@@ -246,6 +251,7 @@ export class FormulaQueue {
     if (cell) {return cell;}
 
     // Return first cell that has indegree 0 and is invalidated.
+    const queue = from(this.data).toArray();
     const next = from(this.data).filter(([_, v]) => v.status === 'invalidated' && v.indegree === 0).first();
     if (next) {
       const [cell, state] = next;
@@ -259,14 +265,14 @@ export class FormulaQueue {
 
   public done(cell: Cell) {
     // Sort all invalidated cells that depend on this cell, by decreasing indegree.
-    for (const dep of this.graph.columnListeners(Column(...cell))) {
-      // We are just using columns here, don't need to resolve cells individually
-      for (const c of from(this.data.keys()).filter(c => sameCol(c, dep))) {
-        const s = this.data.get(c)!;
-        if (s.status !== 'invalidated') continue;
-        s.indegree = (s.indegree ?? 0) - 1;
-        this.data.set(c, s);
-      }
+    const allListeners = new Set(from(this.graph.cellListeners(cell)).map(ref));
+    const listenersInRecalc = from(this.data.keys()).filter(c => allListeners.has(ref(c)));
+    for (const c  of listenersInRecalc) {
+      const s = this.data.get(c)!;
+      if (s.status !== 'invalidated') continue;
+      s.indegree = (s.indegree ?? 0) - 1;
+      if (s.indegree < 0) throw new Error('Negative indegree');
+      this.data.set(c, s);
     }
     this.data.delete(cell);
   }

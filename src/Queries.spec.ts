@@ -153,12 +153,12 @@ test("design", () => {
     SELECT B AS id FROM T2 WHERE id IN (SELECT A AS id FROM T1 WHERE id = {rowId})
   `);
 
-  expect(revert(relation)).toEqual(revert(revert(relation)));
+  expect(relation).toEqual(revert(revert(relation)));
 
   const query2: CellExp = ['T2', 'B', ['T1', 'A', 'n']];
   expect(query2).toEqual(revert(revert(query2)));
 
-  expect(revert(['T2', 'B', ['T1', 'A', 'n']])).toEqual(['T1', 'A', ['T2', 'B', 'n']]);
+  expect(revert(['T2', 'B', ['T1', 'A', 'n']])).toEqual(['T1', 'A', ['T2', 'B', 'n', 'f'], 'f']);
 
   query = convert(['T2', 'B', relation]);
   result = db.query(query, {rowId: 1});
@@ -168,7 +168,7 @@ test("design", () => {
   `);
 
   const reverted = revert(CellFilter('T', 'A', CellExp('T', 'F', 'n')));
-  expect(reverted).toEqual(CellExp('T', 'F', CellFilter('T', 'A', 'n')));
+  expect(reverted).toEqual(CellFilter('T', 'F', CellExp('T', 'A', 'n')));
 
   db.close();
 });
