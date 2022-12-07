@@ -1,7 +1,7 @@
 import {from} from 'fromit';
 import {Columns, Alias, Equals, Select, Where, From, In, Pipe, convert, revert, Union, Dummy} from './Queries';
 import {SqlDatabase} from './SqlDatabase';
-import {CellExp, Column} from './types';
+import {CellExp, CellFilter, Column} from './types';
 import {trims} from './utils';
 
 test("can query arrays using pipes", () => {
@@ -166,6 +166,9 @@ test("design", () => {
   queryTest(query, trims`
     SELECT B AS id FROM T2 WHERE id IN (SELECT A AS id FROM T1 WHERE id = {rowId})
   `);
+
+  const reverted = revert(CellFilter('T', 'A', CellExp('T', 'F', 'n')));
+  expect(reverted).toEqual(CellExp('T', 'F', CellFilter('T', 'A', 'n')));
 
   db.close();
 });
