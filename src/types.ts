@@ -4,10 +4,13 @@ export function sameCol(a: ColumnLike, b: ColumnLike) {
   return a[0] === b[0] && a[1] === b[1];
 }
 
-export function sameRow(a: Cell, b: Cell) {
-  return a[0] === b[0] && a[2] === b[2];
+export function sameCell(a: CellLike, b: CellLike) {
+  return sameCol(a, b) && sameRow(a, b);
 }
 
+export function sameRow(a: CellLike, b: CellLike) {
+  return a[0] === b[0] && a[2] === b[2];
+}
 
 export function $table(cell: ColumnLike) {
   return cell[0];
@@ -17,7 +20,7 @@ export function $col(cell: ColumnLike) {
   return cell[1];
 }
 
-export function $row(cell: Cell | CellExp) {
+export function $row(cell: CellLike | CellExp) {
   if (!cell || cell.length < 3) {
     throw new Error(`Invalid cell ${cell}`);
   }
@@ -32,6 +35,7 @@ export type CellFilter = [string, string, Expression, 'f'];
 export type Cell = [string, string, number];
 export type Column = [string, string];
 export type ColumnLike = [string, string, ...any];
+export type CellLike = [...Cell, ...any];
 export type CellWithData = [...Cell, any];
 export function CellExp(tableId: string, colId: string, rowExp: Expression = 'n', ..._: any[]): CellExp {
   assert(tableId && colId, 'CellExp: tableId and colId must be defined');

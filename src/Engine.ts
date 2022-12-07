@@ -2,7 +2,7 @@ import {IDatabase, InMemoryDatabase} from './Database';
 import {Edge, MemoryGraph, Graph} from './Graph';
 import {depsQuery, triggerQuery, Union} from './Queries';
 import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
-import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCol} from './types';
+import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol} from './types';
 import {Dictionary, IDictionary, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
@@ -29,7 +29,7 @@ export class Engine {
   constructor(public options?: Options) {
     // Wire up any injected dependencies. By default use in memory structures.
     this.db = options?.db ?? new InMemoryDatabase();
-    this.graph = new CellGraph(options?.graph ?? new MemoryGraph());
+    this.graph = new CellGraph(options?.graph ?? new MemoryGraph(), this.db);
     this.queue = options?.queue ?? new FormulaQueue(this.graph);
 
     // Read schema from db.
@@ -94,7 +94,7 @@ export class Engine {
       scope.lookups = this.lookups;
       // Fill up all dependencies and mark relations as resolved. We hope that there are no
       // more dependencies. // TODO: clear dependencies.
-      scope.populate(this.graph.resolve(this.db, formulaCell));
+      scope.populate(this.graph.resolve(formulaCell));
       // Create a row representation (the rec in the formula).
       const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
       // Evaluate the formula, result is either a value or an information that we need to
@@ -140,7 +140,7 @@ export class Engine {
    */
   private invalidate() {
     for (const cell of this.db.changes()) {
-      for (const listener of this.graph.cellListeners(this.db, cell)) {
+      for (const listener of this.graph.cellListeners(cell)) {
         this.queue.invalidate(listener);
       }
     }
@@ -196,11 +196,9 @@ interface State {
  */
 export class FormulaQueue {
   constructor(
-    private graph: Graph,
+    private graph: CellGraph,
     private data: IDictionary<Cell, State> = new Dictionary()) {
-    this.graph = new CellGraph(graph);
   }
-
 
   /**
    * Invalidates a single formula cell and all its direct listeners.
@@ -218,16 +216,16 @@ export class FormulaQueue {
     // the cells in the queue. We don't need to know the exact dependencies.
     // TODO: Prove that it is wrong
     // TODO: Put this in database.
-    for (const dep of this.graph.columnDependencies(Column(...cell))) {
-      indegree += from(this.data.keys()).filter(c => sameCol(c, dep)).count();
+    for (const dep of this.graph.cellDependencies(cell)) {
+      indegree += from(this.data.keys()).filter(c => sameCell(c, dep)).count();
     }
     this.data.set(cell, {indegree, status: 'invalidated'});
     if (wasInProgress) {
       return;
     }
     // Increase indegree of all cells that listen to changes from this cell.
-    for (const dep of from(this.graph.columnListeners(Column(...cell)))) {
-      for (const c of from(this.data.keys()).filter(c => sameCol(c, dep))) {
+    for (const dep of from(this.graph.cellListeners(cell))) {
+      for (const c of from(this.data.keys()).filter(c => sameCell(c, dep))) {
         const s = this.data.get(c)!;
         // If the cell is not invalidated, do nothing. It will be invalidated when this cell
         // will be processed (or not if the data won't change).
@@ -294,7 +292,7 @@ export class FormulaQueue {
  * Wrapper for the Graph object, that reads concrete rowIds from the database.
  */
 export class CellGraph implements Graph {
-  constructor(private inner: Graph = new MemoryGraph()) {
+  constructor(private inner: Graph = new MemoryGraph(), private db: IDatabase) {
   }
 
   /////////////////// Graph implementation ///////////////////////
@@ -321,7 +319,7 @@ export class CellGraph implements Graph {
    * Converts trigger column dependents (columns that should be invalidated) to cells, using
    * UserTables.
    */
-  public *cellListeners(db: IDatabase, cell: Cell): Iterable<Cell> {
+  public *cellListeners(cell: Cell): Iterable<Cell> {
     const self = this;
     function* queries() {
       for (const listener of self.inner.triggerListeners(Column(...cell))) {
@@ -331,7 +329,7 @@ export class CellGraph implements Graph {
     }
     const query = new Union(Array.from(queries()));
     if (!query.pipes.length) return;
-    const result = db.query(query, {rowId: cell[2]});
+    const result = this.db.query(query, {rowId: cell[2]});
     for (const row of result) {
       const column = row['column'];
       assert(column);
@@ -358,13 +356,13 @@ export class CellGraph implements Graph {
    * Converts trigger column dependencies (columns that we use in a formula) to cells, using
    * UserTables.
    */
-  public *cellDependencies(db: IDatabase, cell: Cell): Iterable<CellWithData> {
+  public *cellDependencies(cell: Cell): Iterable<CellWithData> {
     const queries = from(this.inner.dependencies(Column(...cell))).map(dep => {
       return depsQuery(dep.column, dep.relation);
     });
     const query = new Union(Array.from(queries));
     if (!query.pipes.length) return;
-    const result = db.query(query, {rowId: cell[2]});
+    const result = this.db.query(query, {rowId: cell[2]});
     for (const row of result) {
       const column = row['column'];
       const id = row['id'];
@@ -382,10 +380,10 @@ export class CellGraph implements Graph {
    * returns list of dependencies that the formula has and all data that we have for them. It is
    * used primarily to fill up the scope (the model where we evaluate the formula).
    */
-  public resolve(db: IDatabase, cell: Cell): ResolveResult {
+  public resolve(cell: Cell): ResolveResult {
     return {
       cells: Array.from(this.dependenciesRelations(cell)),
-      values: Array.from(this.cellDependencies(db, cell)),
+      values: Array.from(this.cellDependencies(cell)),
     }
   }
 }

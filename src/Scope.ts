@@ -65,11 +65,17 @@ export class DynamicRec {
         // If this is a reference column, create new dynamic record.
         const col: Column = [this.tableId, prop.toString()];
         if (this.scope.refs.has(col)) {
+          if (!value) {
+            return null;
+          }
           const refTableId = this.scope.refs.get(col)!;
           assert(refTableId);
           return new DynamicRec(this.scope, refTableId, value, CellExp(this.tableId, prop.toString(), this.rowExp)).compile();
         }
         if (this.scope.lookups.has(col)) {
+          if (!value) {
+            return null;
+          }
           const column = this.scope.lookups.get(col)!;
           assert(column);
           return new DynamicRec(this.scope, column[0], value, CellExp(this.tableId, prop.toString(), this.rowExp)).compile();

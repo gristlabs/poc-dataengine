@@ -1,6 +1,6 @@
 import {InMemoryDatabase} from './Database';
 import {CellGraph, Engine, FormulaQueue} from './Engine';
-import {Graph} from './Graph';
+import {Graph, MemoryGraph} from './Graph';
 import {DynamicRec, Formula, Needs, Scope} from './Scope';
 import {createMultiKeyDict, DbGraph, SqlDatabase} from './SqlDatabase';
 import {CellExp} from './types';
@@ -15,7 +15,7 @@ test("parts of engine works individually", () => {
   db.apply(["AddRecord", "Table1", 1, {A: 1, B: 2}]);
 
   // Create a graph - a central point to organize everything.
-  const graph = new CellGraph();
+  const graph = new CellGraph(new MemoryGraph(), db);
 
   // Create a queue where all invalidated formulas will wait.
   const queue = new FormulaQueue(graph);
@@ -23,7 +23,7 @@ test("parts of engine works individually", () => {
   // Invalidate what we have currently (no-op for now)
   const invalidate = () => {
     for (const cell of db.changes()) {
-      for (const listener of graph.cellListeners(db, cell)) {
+      for (const listener of graph.cellListeners(cell)) {
         queue.invalidate(listener);
       }
     }
@@ -52,7 +52,7 @@ test("parts of engine works individually", () => {
   expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
 
   // Try to evaluate it once again, but this time we have some info, to fill up the scope.
-  scope.populate(graph.resolve(db, ['Table1', 'C', 1]));
+  scope.populate(graph.resolve(['Table1', 'C', 1]));
 
   result = formulaC.eval(rec);
   // This time we need B.
@@ -61,7 +61,7 @@ test("parts of engine works individually", () => {
   queue.invalidate(['Table1', 'C', 1]);
 
   // Fill once more
-  scope.populate(graph.resolve(db, ['Table1', 'C', 1]));
+  scope.populate(graph.resolve(['Table1', 'C', 1]));
 
   // And now eval, we have everything now, so we should receive a value.
   result = formulaC.eval(rec);
@@ -91,7 +91,7 @@ test("parts of engine works individually", () => {
   graph.triggerBy(['Table1', 'D'], ['Table1', 'C'], 'n');
 
   // Lets fill up the scope.
-  scope.populate(graph.resolve(db, ['Table1', 'D', 1]));
+  scope.populate(graph.resolve(['Table1', 'D', 1]));
 
   // And see if we now have a value.
   expect(formulaD.eval(rec)).toStrictEqual(8);
@@ -110,7 +110,7 @@ test("parts of engine works individually", () => {
 
   // Lets prepare everything.
   scope = new Scope();
-  scope.populate(graph.resolve(db, ['Table1', 'C', 1]));
+  scope.populate(graph.resolve(['Table1', 'C', 1]));
 
   rec = new DynamicRec(scope, "Table1", 1);
   expect(formulaC.eval(rec)).toStrictEqual(4);
@@ -121,7 +121,7 @@ test("parts of engine works individually", () => {
   // And now D.
   expect(queue.next()).toStrictEqual(['Table1', 'D', 1]);
   scope = new Scope();
-  scope.populate(graph.resolve(db, ['Table1', 'D', 1]));
+  scope.populate(graph.resolve(['Table1', 'D', 1]));
   rec = new DynamicRec(scope, "Table1", 1);
   expect(formulaD.eval(rec)).toStrictEqual(10);
   queue.done(['Table1', 'D', 1]);
@@ -212,7 +212,7 @@ test("engine works for lookups formulas", () => {
 
 test("engine works for advance lookups formulas", () => {
   const db = new SqlDatabase();
-  let graph: Graph = new DbGraph(db)
+  let graph = new CellGraph(new DbGraph(db), db);
   let queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
   let engine = new Engine({db, graph, queue});
 
@@ -221,7 +221,7 @@ test("engine works for advance lookups formulas", () => {
   engine.apply(['AddColumn', 'Users', 'Email', 'Text']);
   engine.apply(['AddTable', 'Logs']);
   engine.apply(['AddColumn', 'Logs', 'Email', 'Text']);
-  engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.Look.Name']);
+  engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.Look?.Name']);
   engine.apply(['AddColumn', 'Logs', 'Look', 'Lookup:Users:Email', 'rec.Email']);
   engine.apply(['AddColumn', 'Logs', 'Look_filter', 'Text']); // helper column, should be created automatically.
 
@@ -265,7 +265,7 @@ test("engine works for advance lookups formulas", () => {
   ]);
 
   // Now recreate everything and test that it works after a reload.
-  graph = new DbGraph(db)
+  graph = new CellGraph(new DbGraph(db), db);
   queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
   engine = new Engine({db, graph, queue});
 
@@ -280,3 +280,33 @@ test("engine works for advance lookups formulas", () => {
   db.close();
 });
 
+
+test("engine works for parent formula", () => {
+  const db = new SqlDatabase();
+  let graph = new CellGraph(new DbGraph(db), db);
+  let queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
+  let engine = new Engine({db, graph, queue});
+
+  engine.apply(['AddTable', 'Expanses']);
+  engine.apply(['AddColumn', 'Expanses', 'Day', 'Numeric']);
+  engine.apply(['AddColumn', 'Expanses', 'Amount', 'Numeric']);
+  engine.apply(['AddColumn', 'Expanses', 'Previous', 'Lookup:Expanses:Day', 'rec.Day - 1']);
+  engine.apply(['AddColumn', 'Expanses', 'Previous_filter', 'Numeric']);
+  engine.apply(['AddColumn', 'Expanses', 'Cumulative', 'Numeric', 'rec.Previous ? (rec.Previous.Cumulative + rec.Amount) : rec.Amount']);
+  let result = engine.apply(['AddRecord', 'Expanses', null, {Day: 1, Amount: 10}]);
+  expect(result).toEqual([
+    ['AddRecord', 'Expanses', 1, {Amount: 10, Day: 1}],
+    ['UpdateRecord', 'Expanses', 1, {Previous_filter: 0}],
+    ['UpdateRecord', 'Expanses', 1, {Previous: 0}],
+    ['UpdateRecord', 'Expanses', 1, {Cumulative: 10}]
+  ]);
+  result = engine.apply(['AddRecord', 'Expanses', null, {Day: 2, Amount: 30}]);
+  expect(result).toEqual([
+    [ 'AddRecord', 'Expanses', 2, { Amount: 30, Day: 2 } ],
+    [ 'UpdateRecord', 'Expanses', 2, { Previous_filter: 1 } ],
+    [ 'UpdateRecord', 'Expanses', 2, { Previous: 1 } ],
+    [ 'UpdateRecord', 'Expanses', 2, { Cumulative: 40 } ],
+    [ 'UpdateRecord', 'Expanses', 1, { Cumulative: 10 } ] // TODO: why this happens?
+  ]);
+  db.close();
+});
