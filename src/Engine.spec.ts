@@ -379,22 +379,22 @@ test("engine works for order only dependencies", () => {
     ['UpdateRecord', 'Logs', 1, {UserName: 'alice'}]
   ]);
 
-  // Now the trick, we will update Name of a user and email in the log record. First we update log email
-  // so that it is added first to the queue, and then email in the user's table (so that it is added as second).
+  // Now the trick, we will update Name of a user and email in the log record. First we update Logs.Email so that it is
+  // added first to the queue, and then email (by changing name) in the user's table (so that it is added as second).
   // This way we will test if lookup sees a changed value. Without a order-only dependency it would not.
   const result = engine.apply([
-    ['UpdateRecord', 'Logs', 1, {Email: 'bob@example'}],
+    ['UpdateRecord', 'Logs', 1, {Email: 'bob@example.com'}],
     ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
   ]);
 
-  // expect(result).toEqual([
-  //   ['UpdateRecord', 'Logs', 1, {Email: 'bob@example'}],
-  //   ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
-  //   ['UpdateRecord', 'Logs', 1, {User_filter: 'bob@example'}],
-  //   ['UpdateRecord', 'Users', 1, {Email: 'bob@example.com'}],
-  //   ['UpdateRecord', 'Logs', 1, {User: 1}], // This would work, if we have an order only dependency.
-  //   ['UpdateRecord', 'Logs', 1, {UserName: 'bob'}]
-  // ]);
+  expect(result).toEqual([
+    ['UpdateRecord', 'Logs', 1, {Email: 'bob@example.com'}],
+    ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
+    ['UpdateRecord', 'Logs', 1, {User_filter: 'bob@example.com'}],
+    ['UpdateRecord', 'Users', 1, {Email: 'bob@example.com'}],
+    ['UpdateRecord', 'Logs', 1, {User: 1}], // This would work, if we have an order only dependency.
+    ['UpdateRecord', 'Logs', 1, {UserName: 'bob'}]
+  ]);
 
   db.close();
 });

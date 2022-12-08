@@ -11,9 +11,10 @@ export interface Edge {
 export interface Graph {
   triggerListeners(dataColumn: Column): Edge[];
   orderOnlyListeners(dataColumn: Column): Column[];
+  orderDependencies(dataColumn: Column): Column[];
   dependencies(listener: Column): Edge[];
   addTriggerDep(listener: Column, dataColumn: Column, relation?: Expression): void;
-  addOrderDep(listener: Column, dataColumn: Column, relation?: Expression): void;
+  addOrderDep(listener: Column, dataColumn: Column): void;
 }
 
 //////////////////////// In memory implementations, not important ////////////////////////
@@ -52,6 +53,7 @@ class Node<T = any> implements WithRef {
 
 export class MemoryGraph implements Graph {
 
+
   private nodes = new Dictionary<Ref, Node<Column>>();
 
   public triggerListeners(node: Column): Edge[] {
@@ -71,10 +73,17 @@ export class MemoryGraph implements Graph {
 
   public dependencies(node: Column): Edge[] {
     if (!this.nodes.has(ref(node))) return [];
-    return this.nodes.get(ref(node))!.deps.map(l => ({
+    return this.nodes.get(ref(node))!.deps
+      .filter(x => x instanceof TriggerEdge).map(l => ({
       column: l.data.value,
       relation: l.rel
     }));
+  }
+
+  public orderDependencies(node: Column): Column[] {
+    if (!this.nodes.has(ref(node))) return [];
+    return this.nodes.get(ref(node))!.deps
+      .filter(x => x instanceof OrderEdge).map(l => l.data.value);
   }
 
   private node(n: Column) {
@@ -97,10 +106,10 @@ export class MemoryGraph implements Graph {
     toNode.listeners.push(edge);
   }
 
-  public addOrderDep(listener: Column, data: Column, relation: Expression | null = null) {
+  public addOrderDep(listener: Column, data: Column) {
     assert(listener);
     assert(data);
-    relation ??= 'n';
+    const relation = '*';
     const listenerNode = this.node(listener);
     const toNode = this.node(data);
     const edge = new OrderEdge(listenerNode, toNode, relation);

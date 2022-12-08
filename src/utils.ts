@@ -22,6 +22,12 @@ export class OrderedSet<T> {
   private _set: Set<Ref> = new Set();
   private _array: T[] = [];
 
+  constructor(values?: Iterable<T>) {
+    if (values) {
+      this.push(...values);
+    }
+  }
+
   public add(value: T) {
     const key = ref(value);
     if (this._set.has(key)) return;

@@ -64,7 +64,8 @@ export class SqlDatabase implements IDatabase {
   }
 
   public changes(): Cell[] {
-    return this._sql.prepare("SELECT * FROM changes").all().map((row: any) => [row.tableId, row.colId, row.rowId]);
+    const result = this._sql.prepare("SELECT * FROM changes").all().map((row: any) => [row.tableId, row.colId, row.rowId]);
+    return result as Cell[];
   }
 
   public query(query: Pipe | string, args: any = {}) {
@@ -266,8 +267,12 @@ export class DbGraph implements Graph {
     return this.db.all(query, data).map((row) => [row.lTable, row.lColumn]);
   }
   dependencies(listener: Column): Edge[] {
-    const query = `SELECT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
+    const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
     return this.db.all(query, listener).map((row) => ({column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation)}));
+  }
+  orderDependencies(listener: Column): Column[] {
+    const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 'o'`;
+    return this.db.all(query, listener).map((row) => [row.dTable, row.dColumn]);
   }
   addTriggerDep(listener: Column, data: Column, relation?: any): void {
     relation ??= 'n';
@@ -277,9 +282,8 @@ export class DbGraph implements Graph {
     )`;
     this.db.sql(query, [listener[0], listener[1], data[0], data[1], relation]);
   }
-  addOrderDep(listener: Column, data: Column, relation?: any): void {
-    relation ??= 'n';
-    relation = JSON.stringify('*');
+  addOrderDep(listener: Column, data: Column): void {
+    const relation = JSON.stringify('*');
     const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
       ?, ?, ?, ?, ?, 'o'
     )`;

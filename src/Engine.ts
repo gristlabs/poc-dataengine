@@ -3,7 +3,7 @@ import {Edge, MemoryGraph, Graph} from './Graph';
 import {depsQuery, triggerQuery, Union} from './Queries';
 import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
 import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol, UpdateRecord} from './types';
-import {Dictionary, IDictionary, ref} from './utils';
+import {Dictionary, IDictionary, OrderedSet, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
 import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
@@ -28,7 +28,7 @@ export class Engine {
   private log: Action[] = [];
 
   constructor(public options?: Options) {
-   // Wire up any injected dependencies. By default use in memory structures,
+    // Wire up any injected dependencies. By default use in memory structures,
     // but if we have sql database, we can use it.
     this.db = options?.db ?? new InMemoryDatabase();
     const sqlDb = this.db instanceof SqlDatabase ? this.db : undefined;
@@ -61,7 +61,7 @@ export class Engine {
     }
   }
 
-  public apply(actions: Action|Action[]) {
+  public apply(actions: Action | Action[]) {
     let actionList: Action[];
     if (!Array.isArray(actions[0])) {
       actionList = [actions as Action];
@@ -129,13 +129,11 @@ export class Engine {
         this.queue.invalidate(formulaCell);
         continue;
       } else {
-        const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], { [formulaCell[1]]: result }];
-        // We have a value (and potentially other updates, from Lookups).
-        const update: Update = result as any;
+        const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], {[formulaCell[1]]: result}];
         // Mark cell as done.
         this.queue.done(formulaCell);
         // And apply the updates to the database.
-          this.db.apply(action);
+        this.db.apply(action);
         // Remember actions (just to report them back).
         this.log.push(action);
         // And invalidate everything once again if we have changed something (update actions could be noop).
@@ -154,8 +152,10 @@ export class Engine {
    * Reads all changed cells from the database and marks all theirs listeners as dirty.
    */
   private invalidate() {
-    for (const cell of this.db.changes()) {
-      for (const listener of this.cellGraph.cellListeners(cell)) {
+    const changes = this.db.changes();
+    for (const cell of changes) {
+      const listeners = Array.from(this.cellGraph.cellListeners(cell));
+      for (const listener of listeners) {
         this.queue.invalidate(listener);
       }
     }
@@ -179,9 +179,10 @@ export class Engine {
       // to evaluate it in the engine, but we need a dependency in a graph on _filter column.
       formula = `table.${table}.lookupOne("${column}", rec.${columnId}_filter)`;
 
-      // This is lookup, it also has a order-dependency on all looked up columns.
-      this.cellGraph.addTriggerDep
-    } 
+      this.cellGraph.addTriggerDep([tableId, columnId], [tableId, columnId + '_filter'], 'n');
+      // This is lookup, it's filter column has also an order-dependency on all looked up columns.
+      this.cellGraph.addOrderDep([tableId, columnId], [table, column]);
+    }
 
     if (formula) {
       this.formulas.set([tableId, columnId], formula ?? '');
@@ -233,31 +234,27 @@ export class FormulaQueue {
     // If we are in progress, we don't update the indegree of our listeners.
     const wasInProgress = this.state(cell) === 'inprogress';
 
-    // Calculate indegree of this cell.
-    let indegree = 0;
-    // Here we have a shortcut. We use column level dependencies only to order
-    // the cells in the queue. We don't need to know the exact dependencies.
-    // TODO: Prove that it is wrong
-    // TODO: Put this in database.
-    for (const dep of this.graph.cellDependencies(cell)) {
-      indegree += from(this.data.keys()).filter(c => sameCell(c, dep)).count();
-    }
+    // Calculate indegree of this cell, use only cells that we have in the queue.
+    // We will also use order-only deps.
+    const indegree = this.dependenciesInRecalc(cell).count();
     this.data.set(cell, {indegree, status: 'invalidated'});
     if (wasInProgress) {
       return;
     }
     // Increase indegree of all cells that listen to changes from this cell.
-    for (const dep of from(this.graph.cellListeners(cell))) {
-      for (const c of from(this.data.keys()).filter(c => sameCell(c, dep))) {
-        const s = this.data.get(c)!;
-        // If the cell is not invalidated, do nothing. It will be invalidated when this cell
-        // will be processed (or not if the data won't change).
-        if (s.status !== 'invalidated') continue;
-        // But if the cell is queued, we need to update its indegree.
-        s.indegree = (s.indegree ?? 0) + 1;
-        this.data.set(c, s);
-      }
+    for (const c of this.listenersInRecalc(cell)) {
+      const s = this.data.get(c)!;
+      // If the cell is not invalidated, do nothing. It will be invalidated when this cell
+      // will be processed (or not if the data won't change).
+      if (s.status !== 'invalidated') continue;
+      // But if the cell is queued, we need to update its indegree.
+      s.indegree = (s.indegree ?? 0) + 1;
+      this.data.set(c, s);
     }
+  }
+
+  private otherCells(cell: Cell) {
+    return from(this.data.keys()).filter(c => ref(c) !== ref(cell));
   }
 
   public next() {
@@ -282,10 +279,7 @@ export class FormulaQueue {
   }
 
   public done(cell: Cell) {
-    // Sort all invalidated cells that depend on this cell, by decreasing indegree.
-    const allListeners = new Set(from(this.graph.cellListeners(cell)).map(ref));
-    const listenersInRecalc = from(this.data.keys()).filter(c => allListeners.has(ref(c)));
-    for (const c  of listenersInRecalc) {
+    for (const c of this.listenersInRecalc(cell)) {
       const s = this.data.get(c)!;
       if (s.status !== 'invalidated') continue;
       s.indegree = (s.indegree ?? 0) - 1;
@@ -293,6 +287,26 @@ export class FormulaQueue {
       this.data.set(c, s);
     }
     this.data.delete(cell);
+  }
+
+  public listenersInRecalc(cell: Cell) {
+    const cellListeners = new OrderedSet(from(this.graph.cellListeners(cell)));
+    const orderListeners = new OrderedSet(this.graph.orderOnlyListeners(Column(...cell)));
+    const listenersInRecalc = this.otherCells(cell).filter(
+      otherCell => cellListeners.has(otherCell) || orderListeners.has(Column(...otherCell))
+    );
+    const test = listenersInRecalc.toArray();
+    const queue = [...this.data];
+    return listenersInRecalc;
+  }
+
+  public dependenciesInRecalc(cell: Cell) {
+    const cellDeps = new OrderedSet<Cell>(from(this.graph.cellDependencies(cell)).map(c => Cell(...c)));
+    const orderOnly = new OrderedSet(this.graph.orderDependencies(Column(...cell)));
+    const list = this.otherCells(cell).filter(other => cellDeps.has(other) || orderOnly.has(Column(...cell)));
+    const result = list.toArray();
+    const queue = [...this.data];
+    return list;
   }
 
 
@@ -324,14 +338,17 @@ export class CellGraph implements Graph {
   orderOnlyListeners(dataColumn: Column): Column[] {
     return this.inner.orderOnlyListeners(dataColumn);
   }
-  addOrderDep(listener: Column, dataColumn: Column, relation?: Expression | undefined): void {
-    this.inner.addOrderDep(listener, dataColumn, relation);
+  addOrderDep(listener: Column, dataColumn: Column): void {
+    this.inner.addOrderDep(listener, dataColumn);
   }
   triggerListeners(data: Column): Edge[] {
     return this.inner.triggerListeners(data);
   }
   dependencies(listener: Column): Edge[] {
     return this.inner.dependencies(listener);
+  }
+  orderDependencies(listener: Column): Column[] {
+    return this.inner.orderDependencies(listener);
   }
   addTriggerDep(listener: Column, data: Column, relation?: Expression | undefined): void {
     this.inner.addTriggerDep(listener, data, relation);
