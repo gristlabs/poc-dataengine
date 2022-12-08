@@ -1,8 +1,8 @@
 import {InMemoryDatabase} from './Database';
 import {CellGraph, Engine, FormulaQueue} from './Engine';
-import {Graph, MemoryGraph} from './Graph';
+import {MemoryGraph} from './Graph';
 import {DynamicRec, Formula, Needs, Scope} from './Scope';
-import {createMultiKeyDict, DbGraph, SqlDatabase} from './SqlDatabase';
+import {SqlDatabase} from './SqlDatabase';
 import {CellExp} from './types';
 
 test("parts of engine works individually", () => {
@@ -49,7 +49,7 @@ test("parts of engine works individually", () => {
   expect(result).toStrictEqual(new Needs(CellExp('Table1', 'A', 'n')));
 
   // Add listeners to the graph.
-  graph.triggerBy(['Table1', 'C'], ['Table1', 'A'], 'n');
+  graph.addTriggerDep(['Table1', 'C'], ['Table1', 'A'], 'n');
 
   // Now we have some info, next cell will be C1.
   expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
@@ -60,7 +60,7 @@ test("parts of engine works individually", () => {
   result = formulaC.eval(rec);
   // This time we need B.
   expect(result).toStrictEqual(new Needs(CellExp('Table1', 'B', 'n')));
-  graph.triggerBy(['Table1', 'C'], ['Table1', 'B'], 'n');
+  graph.addTriggerDep(['Table1', 'C'], ['Table1', 'B'], 'n');
 
   // Fill once more
   scope.populate(graph.resolve(['Table1', 'C', 1]));
@@ -88,8 +88,8 @@ test("parts of engine works individually", () => {
   result = formulaD.eval(rec);
   expect(result).toStrictEqual(new Needs(CellExp('Table1', 'B', 'n')));
   // We will skip ahead and add listeners to the graph.
-  graph.triggerBy(['Table1', 'D'], ['Table1', 'B'], 'n');
-  graph.triggerBy(['Table1', 'D'], ['Table1', 'C'], 'n');
+  graph.addTriggerDep(['Table1', 'D'], ['Table1', 'B'], 'n');
+  graph.addTriggerDep(['Table1', 'D'], ['Table1', 'C'], 'n');
 
   // Lets fill up the scope.
   scope.populate(graph.resolve(['Table1', 'D', 1]));
@@ -239,9 +239,7 @@ test("engine works for lookups formulas", () => {
 
 test("engine works for advance lookups formulas", () => {
   const db = new SqlDatabase();
-  let graph = new CellGraph(new DbGraph(db), db);
-  let queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
-  let engine = new Engine({db, graph, queue});
+  let engine = new Engine({db});
 
   engine.apply(['AddTable', 'Users']);
   engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
@@ -290,9 +288,7 @@ test("engine works for advance lookups formulas", () => {
   ]);
 
   // Now recreate everything and test that it works after a reload.
-  graph = new CellGraph(new DbGraph(db), db);
-  queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
-  engine = new Engine({db, graph, queue});
+  engine = new Engine({db});
 
   result = engine.apply(['UpdateRecord', 'Users', 2, {Name: 'Bob', Email: 'bob@example.com'}]);
   expect(result).toEqual([
@@ -307,50 +303,98 @@ test("engine works for advance lookups formulas", () => {
 
 test("engine works for parent formula", () => {
   const db = new SqlDatabase();
-  let graph = new CellGraph(new DbGraph(db), db);
-  let queue = new FormulaQueue(graph, createMultiKeyDict(db, "recalc", FormulaQueue.schema));
-  let engine = new Engine({db, graph, queue});
+  const engine = new Engine({db});
 
-  engine.apply(['AddTable', 'Expanses']);
-  engine.apply(['AddColumn', 'Expanses', 'Day', 'Numeric']);
-  engine.apply(['AddColumn', 'Expanses', 'Amount', 'Numeric']);
-  engine.apply(['AddColumn', 'Expanses', 'Previous', 'Lookup:Expanses:Day']);
-  engine.apply(['AddColumn', 'Expanses', 'Previous_filter', 'Numeric', 'rec.Day - 1']);
-  engine.apply(['AddColumn', 'Expanses', 'Cumulative', 'Numeric', 'rec.Previous ? (rec.Previous.Cumulative + rec.Amount) : rec.Amount']);
-  let result = engine.apply(['AddRecord', 'Expanses', null, {Day: 1, Amount: 10}]);
+  engine.apply(['AddTable', 'Expenses']);
+  engine.apply(['AddColumn', 'Expenses', 'Day', 'Numeric']);
+  engine.apply(['AddColumn', 'Expenses', 'Amount', 'Numeric']);
+  engine.apply(['AddColumn', 'Expenses', 'Previous', 'Lookup:Expenses:Day']);
+  engine.apply(['AddColumn', 'Expenses', 'Previous_filter', 'Numeric', 'rec.Day - 1']);
+  engine.apply(['AddColumn', 'Expenses', 'Cumulative', 'Numeric', 'rec.Previous ? (rec.Previous.Cumulative + rec.Amount) : rec.Amount']);
+  let result = engine.apply(['AddRecord', 'Expenses', null, {Day: 1, Amount: 10}]);
   expect(result).toEqual([
-    ['AddRecord', 'Expanses', 1, {Amount: 10, Day: 1}],
-    ['UpdateRecord', 'Expanses', 1, {Previous_filter: 0}],
-    ['UpdateRecord', 'Expanses', 1, {Previous: 0}],
-    ['UpdateRecord', 'Expanses', 1, {Cumulative: 10}]
+    ['AddRecord', 'Expenses', 1, {Amount: 10, Day: 1}],
+    ['UpdateRecord', 'Expenses', 1, {Previous_filter: 0}],
+    ['UpdateRecord', 'Expenses', 1, {Previous: 0}],
+    ['UpdateRecord', 'Expenses', 1, {Cumulative: 10}]
   ]);
-  result = engine.apply(['AddRecord', 'Expanses', null, {Day: 2, Amount: 30}]);
+  result = engine.apply(['AddRecord', 'Expenses', null, {Day: 2, Amount: 30}]);
   expect(result).toEqual([
-    ['AddRecord', 'Expanses', 2, {Amount: 30, Day: 2}],
-    ['UpdateRecord', 'Expanses', 2, {Previous_filter: 1}],
-    ['UpdateRecord', 'Expanses', 2, {Previous: 1}],
-    ['UpdateRecord', 'Expanses', 2, {Cumulative: 40}],
+    ['AddRecord', 'Expenses', 2, {Amount: 30, Day: 2}],
+    ['UpdateRecord', 'Expenses', 2, {Previous_filter: 1}],
+    ['UpdateRecord', 'Expenses', 2, {Previous: 1}],
+    ['UpdateRecord', 'Expenses', 2, {Cumulative: 40}],
   ]);
-  result = engine.apply(['UpdateRecord', 'Expanses', 1, {Amount: 100}]);
+  result = engine.apply(['UpdateRecord', 'Expenses', 1, {Amount: 100}]);
   expect(result).toEqual([
-    ['UpdateRecord', 'Expanses', 1, {Amount: 100}],
-    ['UpdateRecord', 'Expanses', 1, {Cumulative: 100}],
-    ['UpdateRecord', 'Expanses', 2, {Cumulative: 130}]
+    ['UpdateRecord', 'Expenses', 1, {Amount: 100}],
+    ['UpdateRecord', 'Expenses', 1, {Cumulative: 100}],
+    ['UpdateRecord', 'Expenses', 2, {Cumulative: 130}]
   ]);
-  result = engine.apply(['RemoveRecord', 'Expanses', 1]);
+  result = engine.apply(['RemoveRecord', 'Expenses', 1]);
   expect(result).toEqual([
-    ['RemoveRecord', 'Expanses', 1],
-    ['UpdateRecord', 'Expanses', 2, {Previous: 0}],
-    ['UpdateRecord', 'Expanses', 2, {Cumulative: 30}]
+    ['RemoveRecord', 'Expenses', 1],
+    ['UpdateRecord', 'Expenses', 2, {Previous: 0}],
+    ['UpdateRecord', 'Expenses', 2, {Cumulative: 30}]
   ]);
-  result = engine.apply(['AddRecord', 'Expanses', 1, {Day: 1, Amount: 30}]);
+  result = engine.apply(['AddRecord', 'Expenses', 1, {Day: 1, Amount: 30}]);
   expect(result).toEqual([
-    ['AddRecord', 'Expanses', 1, {Amount: 30, Day: 1}],
-    ['UpdateRecord', 'Expanses', 1, {Previous_filter: 0}],
-    ['UpdateRecord', 'Expanses', 1, {Previous: 0}],
-    ['UpdateRecord', 'Expanses', 1, {Cumulative: 30}],
-    ['UpdateRecord', 'Expanses', 2, {Previous: 1}],
-    ['UpdateRecord', 'Expanses', 2, {Cumulative: 60}]
+    ['AddRecord', 'Expenses', 1, {Amount: 30, Day: 1}],
+    ['UpdateRecord', 'Expenses', 1, {Previous_filter: 0}],
+    ['UpdateRecord', 'Expenses', 1, {Previous: 0}],
+    ['UpdateRecord', 'Expenses', 1, {Cumulative: 30}],
+    ['UpdateRecord', 'Expenses', 2, {Previous: 1}],
+    ['UpdateRecord', 'Expenses', 2, {Cumulative: 60}]
   ]);
+  db.close();
+});
+
+test("engine works for order only dependencies", () => {
+  const db = new SqlDatabase();
+  const engine = new Engine({db});
+
+  engine.apply(['AddTable', 'Users']);
+  engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
+  engine.apply(['AddColumn', 'Users', 'Email', 'Text', 'rec.Name + "@example.com"']);
+
+  // Add another table Logs with a date, users email, and a lookup to Users table by email, and a formula
+  // column that retrieves users name.
+  engine.apply(['AddTable', 'Logs']);
+  engine.apply(['AddColumn', 'Logs', 'Date', 'Date']);
+  engine.apply(['AddColumn', 'Logs', 'Email', 'Text']);
+  engine.apply(['AddColumn', 'Logs', 'User', 'Lookup:Users:Email']);
+  engine.apply(['AddColumn', 'Logs', 'User_filter', 'Text', 'rec.Email']);
+  engine.apply(['AddColumn', 'Logs', 'UserName', 'Text', 'rec.User?.Name ?? ""']);
+
+  // Add a user record.
+  expect(engine.apply(['AddRecord', 'Users', null, {Name: 'alice'}])).toEqual([
+    ['AddRecord', 'Users', 1, {Name: 'alice'}],
+    ['UpdateRecord', 'Users', 1, {Email: 'alice@example.com'}]
+  ]);
+  // Add a log record with an invalid email.
+  expect(engine.apply(['AddRecord', 'Logs', null, {Date: '2020-01-01', Email: 'alice@example.com'}])).toEqual([
+    ['AddRecord', 'Logs', 1, {Date: '2020-01-01', Email: 'alice@example.com'}],
+    ['UpdateRecord', 'Logs', 1, {User_filter: 'alice@example.com'}],
+    ['UpdateRecord', 'Logs', 1, {User: 1}],
+    ['UpdateRecord', 'Logs', 1, {UserName: 'alice'}]
+  ]);
+
+  // Now the trick, we will update Name of a user and email in the log record. First we update log email
+  // so that it is added first to the queue, and then email in the user's table (so that it is added as second).
+  // This way we will test if lookup sees a changed value. Without a order-only dependency it would not.
+  const result = engine.apply([
+    ['UpdateRecord', 'Logs', 1, {Email: 'bob@example'}],
+    ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
+  ]);
+
+  // expect(result).toEqual([
+  //   ['UpdateRecord', 'Logs', 1, {Email: 'bob@example'}],
+  //   ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
+  //   ['UpdateRecord', 'Logs', 1, {User_filter: 'bob@example'}],
+  //   ['UpdateRecord', 'Users', 1, {Email: 'bob@example.com'}],
+  //   ['UpdateRecord', 'Logs', 1, {User: 1}], // This would work, if we have an order only dependency.
+  //   ['UpdateRecord', 'Logs', 1, {UserName: 'bob'}]
+  // ]);
+
   db.close();
 });

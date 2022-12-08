@@ -161,16 +161,6 @@ type Schema = {
   values: {name: string, type: string}[]
 }
 
-export function createMultiKeyDict<T extends any[], K>(db: SqlDatabase, name: string, schema: Schema): IDictionary<T, K> {
-  const columns = from(schema.keys).concat(schema.values)
-    .map(({name, type}) => `"${name}" ${mapType(type)}`).join(', ');
-  const key = from(schema.keys).map(({name}) => `"${name}"`).join(', ');
-  const query = `CREATE TABLE IF NOT EXISTS ${name} (${columns}, PRIMARY KEY(${key}))`;
-  db.sql(query);
-  return new MultiKeyDict(db, name, schema);
-}
-
-
 function escape(value: any) {
   if (typeof value === 'string') {
     return "'" + value.replace(/'/g, "''") + "'";
@@ -178,9 +168,13 @@ function escape(value: any) {
   return value;
 }
 
-
-class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
+export class DbDict<K extends any[], V> implements IDictionary<K, V> {
   constructor(private db: SqlDatabase, private name: string, private schema: Schema) {
+    const columns = from(schema.keys).concat(schema.values)
+      .map(({name, type}) => `"${name}" ${mapType(type)}`).join(', ');
+    const key = from(schema.keys).map(({name}) => `"${name}"`).join(', ');
+    const query = `CREATE TABLE IF NOT EXISTS ${name} (${columns}, PRIMARY KEY(${key}))`;
+    db.sql(query);
   }
   set(key: K, value: any): void {
     const keys = this.schema.keys.map(({name}) => name);
@@ -197,7 +191,7 @@ class MultiKeyDict<K extends any[], V> implements IDictionary<K, V> {
   }
   get(key: K): V | undefined;
   get(key: K, def: () => V): V;
-  get(key: K, def?:  () => V): V | undefined {
+  get(key: K, def?: () => V): V | undefined {
     if (!this.has(key)) {
       if (def) {
         const value = def();
@@ -266,7 +260,7 @@ export class DbGraph implements Graph {
 
   triggerListeners(data: Column): Edge[] {
     const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 't'`;
-    return this.db.all(query, data).map((row) => ({ column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation) }));
+    return this.db.all(query, data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
   }
   columnListeners(col: Column): Column[] {
     const query = `SELECT DISTINCT lTable, lColumn FROM graph WHERE dTable = ? AND dColumn = ?`;
@@ -274,9 +268,9 @@ export class DbGraph implements Graph {
   }
   dependencies(listener: Column): Edge[] {
     const query = `SELECT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
-    return this.db.all(query, listener).map((row) => ({ column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation) }));
+    return this.db.all(query, listener).map((row) => ({column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation)}));
   }
-  triggerBy(listener: Column, data: Column, relation?: any): void {
+  addTriggerDep(listener: Column, data: Column, relation?: any): void {
     relation ??= 'n';
     relation = JSON.stringify(relation);
     const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (

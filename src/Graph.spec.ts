@@ -5,8 +5,8 @@ import {CellExp, CellFilter, Column} from './types';
 test("graph works for basic operations", () => {
   const db = new SqlDatabase();
   for (const graph of [new MemoryGraph(), new DbGraph(db)]) {
-    graph.triggerBy(Column("T", "F"), Column("T", "A"), 'n');
-    graph.triggerBy(Column("T", "F"), Column("T", "B"), CellExp("T", "A", "n"));
+    graph.addTriggerDep(Column("T", "F"), Column("T", "A"), 'n');
+    graph.addTriggerDep(Column("T", "F"), Column("T", "B"), CellExp("T", "A", "n"));
     expect(graph.columnListeners(Column("T", "A"))).toEqual([['T', 'F']]);
     expect(graph.columnListeners(Column("T", "B"))).toEqual([['T', 'F']]);
     expect(graph.triggerListeners(Column("T", "A"))).toEqual([{column: ['T', 'F'], relation: 'n'}]);
@@ -27,7 +27,7 @@ test("graph works for basic operations", () => {
 test("graph works for lookups filters", () => {
   const db = new SqlDatabase();
   for (const graph of [new MemoryGraph(), new DbGraph(db)]) {
-    graph.triggerBy(Column("T", "L"), Column("T", "A"), CellFilter('T', 'A', CellExp('T', 'L2', 'n')));
+    graph.addTriggerDep(Column("T", "L"), Column("T", "A"), CellFilter('T', 'A', CellExp('T', 'L2', 'n')));
     expect(graph.columnListeners(Column("T", "A"))).toEqual([['T', 'L']]);
     expect(graph.triggerListeners(Column("T", "A"))).toEqual(
       [{
@@ -45,7 +45,7 @@ test("graph works for lookups filters", () => {
 test("graph works for lookups dependencies", () => {
   const db = new SqlDatabase();
   for (const graph of [new MemoryGraph(), new DbGraph(db)]) {
-    graph.triggerBy(Column("T", "L"), Column("T", "A"), CellExp('T', 'L', 'n'));
+    graph.addTriggerDep(Column("T", "L"), Column("T", "A"), CellExp('T', 'L', 'n'));
     expect(graph.columnListeners(Column("T", "A"))).toEqual([['T', 'L']]);
     expect(graph.triggerListeners(Column("T", "A"))).toEqual(
       [ { column: [ 'T', 'L' ], relation: [ 'T', 'L', 'n' ] } ]

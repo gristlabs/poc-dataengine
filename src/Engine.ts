@@ -6,7 +6,7 @@ import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Col
 import {Dictionary, IDictionary, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
-import {DbGraph, SqlDatabase} from './SqlDatabase';
+import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
 
 interface Options {
   db?: IDatabase;
@@ -19,7 +19,7 @@ interface Options {
  * work with changes done offline.
  */
 export class Engine {
-  private graph: CellGraph;
+  private cellGraph: CellGraph;
   private formulas = new Dictionary<Column, string>();
   private refs = new Dictionary<Column, string>();
   private lookups = new Dictionary<Column, Column>();
@@ -28,10 +28,19 @@ export class Engine {
   private log: Action[] = [];
 
   constructor(public options?: Options) {
-    // Wire up any injected dependencies. By default use in memory structures.
+   // Wire up any injected dependencies. By default use in memory structures,
+    // but if we have sql database, we can use it.
     this.db = options?.db ?? new InMemoryDatabase();
-    this.graph = new CellGraph(options?.graph ?? (this.db instanceof SqlDatabase ? new DbGraph(this.db) : new MemoryGraph()), this.db);
-    this.queue = options?.queue ?? new FormulaQueue(this.graph);
+    const sqlDb = this.db instanceof SqlDatabase ? this.db : undefined;
+    // By default use memory graph, but if we have sql database, we can use dbgraph.
+    const graph = options?.graph ?? (sqlDb ? new DbGraph(sqlDb) : new MemoryGraph());
+    this.cellGraph = new CellGraph(graph, this.db);
+    // By default use memory queue, but for sql database we can use db queue.
+    // TODO: this should be refactored.
+    this.queue = options?.queue ?? new FormulaQueue(
+      this.cellGraph,
+      sqlDb ? new DbDict(sqlDb, "recalc", FormulaQueue.schema) : new Dictionary()
+    );
 
     // Read schema from db.
     for (const table of this.db.tables()) {
@@ -52,15 +61,24 @@ export class Engine {
     }
   }
 
-  public apply(action: Action) {
-    const actionName = action[0];
-    if (actionName in this) {
-      (this as any)[action[0]](action);
+  public apply(actions: Action|Action[]) {
+    let actionList: Action[];
+    if (!Array.isArray(actions[0])) {
+      actionList = [actions as Action];
     } else {
-      this.db.apply(action);
+      actionList = actions as Action[];
+    }
+    this.log = [...actionList];
+
+    for (const action of actionList) {
+      const actionName = action[0];
+      if (actionName in this) {
+        (this as any)[action[0]](action);
+      } else {
+        this.db.apply(action);
+      }
     }
 
-    this.log = [action];
     this.recalculate();
     return this.log;
   }
@@ -95,7 +113,7 @@ export class Engine {
       scope.lookups = this.lookups;
       // Fill up all dependencies and mark relations as resolved. We hope that there are no
       // more dependencies. // TODO: clear dependencies.
-      scope.populate(this.graph.resolve(formulaCell));
+      scope.populate(this.cellGraph.resolve(formulaCell));
       // Create a row representation (the rec in the formula).
       const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
       // Evaluate the formula, result is either a value or an information that we need to
@@ -106,7 +124,7 @@ export class Engine {
         const dependency: Column = Column(...result.cell);
         const relation = result.cell[2];
         // Update the graph.
-        this.graph.triggerBy(listener, dependency, relation);
+        this.cellGraph.addTriggerDep(listener, dependency, relation);
         // And mark this cell as not resolved.
         this.queue.invalidate(formulaCell);
         continue;
@@ -137,7 +155,7 @@ export class Engine {
    */
   private invalidate() {
     for (const cell of this.db.changes()) {
-      for (const listener of this.graph.cellListeners(cell)) {
+      for (const listener of this.cellGraph.cellListeners(cell)) {
         this.queue.invalidate(listener);
       }
     }
@@ -162,7 +180,7 @@ export class Engine {
       formula = `table.${table}.lookupOne("${column}", rec.${columnId}_filter)`;
 
       // This is lookup, it also has a order-dependency on all looked up columns.
-      this.graph.triggerBy
+      this.cellGraph.addTriggerDep
     } 
 
     if (formula) {
@@ -312,8 +330,8 @@ export class CellGraph implements Graph {
   dependencies(listener: Column): Edge[] {
     return this.inner.dependencies(listener);
   }
-  triggerBy(listener: Column, data: Column, relation?: Expression | undefined): void {
-    this.inner.triggerBy(listener, data, relation);
+  addTriggerDep(listener: Column, data: Column, relation?: Expression | undefined): void {
+    this.inner.addTriggerDep(listener, data, relation);
   }
   columnDependencies(node: Column): Column[] {
     return this.inner.columnDependencies(node);

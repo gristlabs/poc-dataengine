@@ -11,7 +11,7 @@ export interface Edge {
 export interface Graph {
   triggerListeners(data: Column): Edge[];
   dependencies(listener: Column): Edge[];
-  triggerBy(listener: Column, data: Column, relation?: Expression): void;
+  addTriggerDep(listener: Column, data: Column, relation?: Expression): void;
   columnListeners(data: Column): Column[];
   columnDependencies(node: Column): Column[];
 }
@@ -86,7 +86,7 @@ export class MemoryGraph implements Graph {
     return this.nodes.get(ref(n))!;
   }
 
-  public triggerBy(listener: Column, data: Column, relation: Expression|null = null) {
+  public addTriggerDep(listener: Column, data: Column, relation: Expression|null = null) {
     assert(listener);
     assert(data);
     relation ??= 'n';
