@@ -9,11 +9,11 @@ export interface Edge {
 }
 
 export interface Graph {
-  triggerListeners(data: Column): Edge[];
+  triggerListeners(dataColumn: Column): Edge[];
+  orderOnlyListeners(dataColumn: Column): Column[];
   dependencies(listener: Column): Edge[];
-  addTriggerDep(listener: Column, data: Column, relation?: Expression): void;
-  columnListeners(data: Column): Column[];
-  columnDependencies(node: Column): Column[];
+  addTriggerDep(listener: Column, dataColumn: Column, relation?: Expression): void;
+  addOrderDep(listener: Column, dataColumn: Column, relation?: Expression): void;
 }
 
 //////////////////////// In memory implementations, not important ////////////////////////
@@ -51,12 +51,8 @@ class Node<T = any> implements WithRef {
 }
 
 export class MemoryGraph implements Graph {
-  private nodes = new Dictionary<Ref, Node<Column>>();
 
-  public columnListeners(node: Column): Column[] {
-    if (!this.nodes.has(ref(node))) return [];
-    return from(this.nodes.get(ref(node))!.listeners).map(l => l.formula.value).distinct(ref).toArray();
-  }
+  private nodes = new Dictionary<Ref, Node<Column>>();
 
   public triggerListeners(node: Column): Edge[] {
     if (!this.nodes.has(ref(node))) return [];
@@ -67,16 +63,18 @@ export class MemoryGraph implements Graph {
       }));
   }
 
+  public orderOnlyListeners(node: Column): Column[] {
+    if (!this.nodes.has(ref(node))) return [];
+    return this.nodes.get(ref(node))!.listeners
+      .filter(x => x instanceof OrderEdge).map(l => l.formula.value);
+  }
+
   public dependencies(node: Column): Edge[] {
     if (!this.nodes.has(ref(node))) return [];
     return this.nodes.get(ref(node))!.deps.map(l => ({
       column: l.data.value,
       relation: l.rel
     }));
-  }
-
-  public columnDependencies(node: Column): Column[] {
-    return from(this.dependencies(node)).map(x => x.column).distinct(ref).toArray();
   }
 
   private node(n: Column) {
@@ -86,7 +84,7 @@ export class MemoryGraph implements Graph {
     return this.nodes.get(ref(n))!;
   }
 
-  public addTriggerDep(listener: Column, data: Column, relation: Expression|null = null) {
+  public addTriggerDep(listener: Column, data: Column, relation: Expression | null = null) {
     assert(listener);
     assert(data);
     relation ??= 'n';
@@ -99,7 +97,7 @@ export class MemoryGraph implements Graph {
     toNode.listeners.push(edge);
   }
 
-  public use(listener: Column, data: Column, relation: Expression|null = null) {
+  public addOrderDep(listener: Column, data: Column, relation: Expression | null = null) {
     assert(listener);
     assert(data);
     relation ??= 'n';
@@ -114,9 +112,9 @@ export class MemoryGraph implements Graph {
 
   public toString() {
     let result = ''; const write = (text: string) => result += text + '\n';
-    for(const node of this.nodes.values()) {
+    for (const node of this.nodes.values()) {
       write(`${node}`);
-      for(const dep of node.deps) {
+      for (const dep of node.deps) {
         write(`${dep}`);
       }
     }

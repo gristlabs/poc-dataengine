@@ -321,20 +321,20 @@ export class CellGraph implements Graph {
 
   /////////////////// Graph implementation ///////////////////////
 
+  orderOnlyListeners(dataColumn: Column): Column[] {
+    return this.inner.orderOnlyListeners(dataColumn);
+  }
+  addOrderDep(listener: Column, dataColumn: Column, relation?: Expression | undefined): void {
+    this.inner.addOrderDep(listener, dataColumn, relation);
+  }
   triggerListeners(data: Column): Edge[] {
     return this.inner.triggerListeners(data);
-  }
-  columnListeners(data: Column): Column[] {
-    return this.inner.columnListeners(data);
   }
   dependencies(listener: Column): Edge[] {
     return this.inner.dependencies(listener);
   }
   addTriggerDep(listener: Column, data: Column, relation?: Expression | undefined): void {
     this.inner.addTriggerDep(listener, data, relation);
-  }
-  columnDependencies(node: Column): Column[] {
-    return this.inner.columnDependencies(node);
   }
 
   /////////////////// Extra methods ///////////////////////

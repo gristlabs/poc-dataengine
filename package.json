@@ -15,6 +15,7 @@
   },
   "scripts": {
     "start": "tsx index.ts",
+    "compile": "tsc --noEmit",
     "test": "jest",
     "run": "jest Engine.spec.ts"
   }

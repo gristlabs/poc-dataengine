@@ -257,14 +257,13 @@ export class DbGraph implements Graph {
       , PRIMARY KEY(lTable, lColumn, dTable, dColumn, relation, type))`;
     db.sql(query);
   }
-
   triggerListeners(data: Column): Edge[] {
     const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 't'`;
     return this.db.all(query, data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
   }
-  columnListeners(col: Column): Column[] {
-    const query = `SELECT DISTINCT lTable, lColumn FROM graph WHERE dTable = ? AND dColumn = ?`;
-    return this.db.all(query, col).map((row) => [row.lTable, row.lColumn]);
+  orderOnlyListeners(data: Column): Column[] {
+    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 'o'`;
+    return this.db.all(query, data).map((row) => [row.lTable, row.lColumn]);
   }
   dependencies(listener: Column): Edge[] {
     const query = `SELECT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
@@ -278,8 +277,12 @@ export class DbGraph implements Graph {
     )`;
     this.db.sql(query, [listener[0], listener[1], data[0], data[1], relation]);
   }
-  columnDependencies(col: Column): Column[] {
-    const query = `SELECT DISTINCT dTable, dColumn FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
-    return this.db.all(query, col).map((row) => [row.dTable, row.dColumn]);
+  addOrderDep(listener: Column, data: Column, relation?: any): void {
+    relation ??= 'n';
+    relation = JSON.stringify('*');
+    const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
+      ?, ?, ?, ?, ?, 'o'
+    )`;
+    this.db.sql(query, [listener[0], listener[1], data[0], data[1], relation]);
   }
 }
