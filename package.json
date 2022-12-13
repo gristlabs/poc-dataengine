@@ -14,9 +14,8 @@
     "typescript": "^4.9.3"
   },
   "scripts": {
-    "start": "tsx index.ts",
+    "start": "tsx ./src/index.ts",
     "compile": "tsc --noEmit",
-    "test": "jest",
-    "run": "jest Engine.spec.ts"
+    "test": "jest"
   }
 }

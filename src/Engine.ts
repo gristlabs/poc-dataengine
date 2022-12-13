@@ -62,8 +62,8 @@ export class Engine {
   }
 
   public apply(actions: Action | Action[]) {
-    let actionList: Action[];
-    if (!Array.isArray(actions[0])) {
+    let actionList: Action[] = [];
+    if (!Array.isArray(actions[0]) && actions.length) {
       actionList = [actions as Action];
     } else {
       actionList = actions as Action[];

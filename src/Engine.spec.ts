@@ -355,12 +355,12 @@ test("engine works for order only dependencies", () => {
 
   engine.apply(['AddTable', 'Users']);
   engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
+  // Email will be a formula column, so that we can test order only dependencies.
   engine.apply(['AddColumn', 'Users', 'Email', 'Text', 'rec.Name + "@example.com"']);
 
-  // Add another table Logs with a date, users email, and a lookup to Users table by email, and a formula
-  // column that retrieves users name.
+  // Add another table Logs with an users email, and a lookup to Users table by email, and a formula
+  // column that retrieves user's name.
   engine.apply(['AddTable', 'Logs']);
-  engine.apply(['AddColumn', 'Logs', 'Date', 'Date']);
   engine.apply(['AddColumn', 'Logs', 'Email', 'Text']);
   engine.apply(['AddColumn', 'Logs', 'User', 'Lookup:Users:Email']);
   engine.apply(['AddColumn', 'Logs', 'User_filter', 'Text', 'rec.Email']);
@@ -372,16 +372,16 @@ test("engine works for order only dependencies", () => {
     ['UpdateRecord', 'Users', 1, {Email: 'alice@example.com'}]
   ]);
   // Add a log record with an invalid email.
-  expect(engine.apply(['AddRecord', 'Logs', null, {Date: '2020-01-01', Email: 'alice@example.com'}])).toEqual([
-    ['AddRecord', 'Logs', 1, {Date: '2020-01-01', Email: 'alice@example.com'}],
+  expect(engine.apply(['AddRecord', 'Logs', null, {Email: 'alice@example.com'}])).toEqual([
+    ['AddRecord', 'Logs', 1, {Email: 'alice@example.com'}],
     ['UpdateRecord', 'Logs', 1, {User_filter: 'alice@example.com'}],
     ['UpdateRecord', 'Logs', 1, {User: 1}],
     ['UpdateRecord', 'Logs', 1, {UserName: 'alice'}]
   ]);
 
   // Now the trick, we will update Name of a user and email in the log record. First we update Logs.Email so that it is
-  // added first to the queue, and then email (by changing name) in the user's table (so that it is added as second).
-  // This way we will test if lookup sees a changed value. Without a order-only dependency it would not.
+  // added first to the queue, and then email (by name change) in the user's table (so that it is added as second).
+  // This way we will test if a lookup sees a changed value. Without an order-only dependency it would not.
   const result = engine.apply([
     ['UpdateRecord', 'Logs', 1, {Email: 'bob@example.com'}],
     ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
