@@ -51,13 +51,17 @@ test("tracks changes", () => {
   db.addColumn("Users", "Name");
   db.apply(["AddRecord", "Users", 1, {Name: "Bob"}]);
   db.apply(["AddRecord", "Users", 2, {Name: "Alice"}]);
-  expect(db.changes()).toStrictEqual([['Users', 'Name', 1], ['Users', 'Name', 2]]);
+  expect(db.changes()).toStrictEqual([
+    ['Users', 'Name', 1],
+    ['Users', 'id', 1],
+    ['Users', 'Name', 2],
+    ['Users', 'id', 2]
+  ]);
   db.apply(['RemoveRecord', 'Users', 1]);
-  expect(db.changes()).toStrictEqual(
-    [
-      ['Users', 'Name', 1],
-      ['Users', 'Name', 2],
-      ['Users', 'id', 1],
-    ]
-  );
+  expect(db.changes()).toStrictEqual([
+    ['Users', 'Name', 1],
+    ['Users', 'id', 1],
+    ['Users', 'Name', 2],
+    ['Users', 'id', 2]
+  ]);
 });

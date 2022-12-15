@@ -102,6 +102,7 @@ export class InMemoryDatabase implements IDatabase {
       set(this.data, [tableId, other, rowId], null);
       this._changes.push([tableId, other, rowId]);
     }
+    this._changes.push([tableId, 'id', rowId]);
     return rowId;
   }
 

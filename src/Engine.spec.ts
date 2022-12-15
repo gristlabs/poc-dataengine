@@ -193,8 +193,9 @@ test("engine works for reference formulas", () => {
   const engine = new Engine({db});
 
   engine.apply(['AddTable', 'Table1']);
-  engine.apply(['AddTable', 'Table2']);
   engine.apply(['AddColumn', 'Table1', 'A', 'Int']);
+
+  engine.apply(['AddTable', 'Table2']);
   engine.apply(['AddColumn', 'Table2', 'A', 'Ref:Table1']);
   engine.apply(['AddColumn', 'Table2', 'B', 'Int', 'rec.A.A + 2']);
 
@@ -340,10 +341,10 @@ test("engine works for parent formula", () => {
   result = engine.apply(['AddRecord', 'Expenses', 1, {Day: 1, Amount: 30}]);
   expect(result).toEqual([
     ['AddRecord', 'Expenses', 1, {Amount: 30, Day: 1}],
+    ['UpdateRecord', 'Expenses', 2, {Previous: 1}],
     ['UpdateRecord', 'Expenses', 1, {Previous_filter: 0}],
     ['UpdateRecord', 'Expenses', 1, {Previous: 0}],
     ['UpdateRecord', 'Expenses', 1, {Cumulative: 30}],
-    ['UpdateRecord', 'Expenses', 2, {Previous: 1}],
     ['UpdateRecord', 'Expenses', 2, {Cumulative: 60}]
   ]);
   db.close();
@@ -398,3 +399,37 @@ test("engine works for order only dependencies", () => {
 
   db.close();
 });
+
+
+test("engine works for multiple rows", () => {
+  const db = new SqlDatabase();
+  const engine = new Engine({db});
+  engine.apply([
+    ['AddTable', 'Tax'],
+    ['AddColumn', 'Tax', 'Rate'],
+
+    ['AddTable', 'Orders'],
+    ['AddColumn', 'Orders', 'Price'],
+    ['AddColumn', 'Orders', 'Tax', 'Ref:Tax'],
+    ['AddColumn', 'Orders', 'Rate', 'Int', 'rec.Tax?.Rate ?? 1'],
+    ['AddColumn', 'Orders', 'Total', 'Int', 'rec.Price * rec.Rate'],
+  ])
+  engine.apply(['BulkAddRecord', 'Tax', [null, null], {Rate: [2, 3]}]);
+  // Add 100_000 orders with tax rate 2.
+  const result = engine.apply(['BulkAddRecord', 'Orders', [null, null], {
+    Price: [2, 2],
+    Tax: [1, 2]
+  }]);
+
+  expect(result).toEqual([
+    ['BulkAddRecord', 'Orders', [1, 2],
+      {Price: [2, 2], Tax: [1, 2]}],
+    ['UpdateRecord', 'Orders', 1, {Rate: 2}],
+    ['UpdateRecord', 'Orders', 1, {Total: 4}],
+    ['UpdateRecord', 'Orders', 2, {Rate: 3}],
+    ['UpdateRecord', 'Orders', 2, {Total: 6}]
+  ]);
+
+  db.close();
+});
+

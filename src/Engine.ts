@@ -2,8 +2,8 @@ import {IDatabase, InMemoryDatabase} from './Database';
 import {Edge, MemoryGraph, Graph} from './Graph';
 import {depsQuery, triggerQuery, Union} from './Queries';
 import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
-import {Action, AddColumn, AddRecord, AddTable, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol, UpdateRecord} from './types';
-import {Dictionary, IDictionary, OrderedSet, ref} from './utils';
+import {Action, AddColumn, AddRecord, AddTable, BulkAddRecord, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol, UpdateRecord} from './types';
+import {Dictionary, IDictionary, measureTime, OrderedSet, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
 import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
@@ -68,14 +68,26 @@ export class Engine {
     } else {
       actionList = actions as Action[];
     }
-    this.log = [...actionList];
-
+    this.log = [];
+    // console.log("Applying...");
     for (const action of actionList) {
       const actionName = action[0];
+      let rows: any= null;
       if (actionName in this) {
-        (this as any)[action[0]](action);
+        rows = (this as any)[action[0]](action);
       } else {
-        this.db.apply(action);
+        rows = this.db.apply(action);
+      }
+      if (actionName === 'AddRecord') {
+        const clone = [...action];
+        clone[2] = rows;
+        this.log.push(clone as any);
+      } else if (actionName === 'BulkAddRecord') {
+        const clone = [...action];
+        clone[2] = rows;
+        this.log.push(clone as any);
+      } else {
+        this.log.push(action);
       }
     }
 
@@ -87,7 +99,7 @@ export class Engine {
     // Now invalidate everything.
     this.invalidate();
     // This is just a sanity check, the main validation is in the graph which detects a cycle.
-    let max = 1000;
+    let max = 10_000_000;
     // Now bring everything up to date.
     while (max-- > 0) {
       // Get the next formula to invalidate.
@@ -127,13 +139,14 @@ export class Engine {
         this.cellGraph.addTriggerDep(listener, dependency, relation);
         // And mark this cell as not resolved.
         this.queue.invalidate(formulaCell);
+        // console.log("Neeeds");
         continue;
       } else {
         const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], {[formulaCell[1]]: result}];
-        // Mark cell as done.
-        this.queue.done(formulaCell);
         // And apply the updates to the database.
         this.db.apply(action);
+        // Mark cell as done.
+        this.queue.done(formulaCell);
         // Remember actions (just to report them back).
         this.log.push(action);
         // And invalidate everything once again if we have changed something (update actions could be noop).
@@ -151,15 +164,24 @@ export class Engine {
   /**
    * Reads all changed cells from the database and marks all theirs listeners as dirty.
    */
+  @measureTime
   private invalidate() {
-    const changes = this.db.changes();
-    for (const cell of changes) {
-      const listeners = Array.from(this.cellGraph.cellListeners(cell));
-      for (const listener of listeners) {
-        this.queue.invalidate(listener);
-      }
+    for (const listener of this.getListeners()) {
+      this.queue.invalidate(listener);
     }
     this.db.clear();
+  }
+
+  @measureTime
+  private getListeners() {
+    const changes = this.db.changes();
+    const self = this;
+    function* allListeners() {
+      for (const cell of changes) {
+        yield* self.cellGraph.cellListeners(cell)
+      }
+    }
+    return Array.from(allListeners());
   }
 
   ///////////////////////////   Actions implementation  ///////////////////////////
@@ -194,17 +216,9 @@ export class Engine {
       this.refs.set([tableId, columnId], table);
     }
     this.db.addColumn(tableId, columnId, type, formula);
-  }
-
-  private AddRecord(action: AddRecord) {
-    const rowId = this.db.apply(action);
-    assert(rowId !== undefined);
-    action[2] = rowId;
-    // Invalidate all cells in that row.
-    for (const columns of this.formulas.keys()) {
-      if (columns[0] === action[1]) {
-        this.queue.invalidate([columns[0], columns[1], rowId]);
-      }
+    // If this is a formula column, it depends on the id column.
+    if (formula) {
+      this.cellGraph.addTriggerDep([tableId, columnId], [tableId, 'id'], 'n');
     }
   }
 }
@@ -222,6 +236,7 @@ export class FormulaQueue {
   constructor(
     private graph: CellGraph,
     private data: IDictionary<Cell, State> = new Dictionary()) {
+      this.data = new Dictionary();
   }
 
   /**
@@ -282,8 +297,7 @@ export class FormulaQueue {
     for (const c of this.listenersInRecalc(cell)) {
       const s = this.data.get(c)!;
       if (s.status !== 'invalidated') continue;
-      s.indegree = (s.indegree ?? 0) - 1;
-      if (s.indegree < 0) throw new Error('Negative indegree');
+      s.indegree = Math.max(0, (s.indegree ?? 0) - 1);
       this.data.set(c, s);
     }
     this.data.delete(cell);
@@ -295,8 +309,6 @@ export class FormulaQueue {
     const listenersInRecalc = this.otherCells(cell).filter(
       otherCell => cellListeners.has(otherCell) || orderListeners.has(Column(...otherCell))
     );
-    const test = listenersInRecalc.toArray();
-    const queue = [...this.data];
     return listenersInRecalc;
   }
 
@@ -304,8 +316,6 @@ export class FormulaQueue {
     const cellDeps = new OrderedSet<Cell>(from(this.graph.cellDependencies(cell)).map(c => Cell(...c)));
     const orderOnly = new OrderedSet(this.graph.orderDependencies(Column(...cell)));
     const list = this.otherCells(cell).filter(other => cellDeps.has(other) || orderOnly.has(Column(...cell)));
-    const result = list.toArray();
-    const queue = [...this.data];
     return list;
   }
 

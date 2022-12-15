@@ -11,17 +11,21 @@ import {isCellExp, isFilterExp as isFilterExp, Expression, isConstant, RowExp, C
 // (T, B, n) -> (T, F, [T, A, n]) // [] means get all ids from T where A in n (where N can be array)
 // (T, C, n) -> (T, F, [T, A, [T, B, n]])
 
-export function depsQuery(column: Column, relation: Expression) {
+export function depsQuery(column: Column, relation: Expression, value = true) {
   const [tableId, colId] = column;
   return new Select([
     new From(tableId),
     new Where(new In('id', convert(relation))),
-    new Columns([new Alias(`"${tableId}.${colId}"`, 'column'), 'id', new Alias(colId, 'value')]),
+    new Columns([
+      new Alias(`"${tableId}.${colId}"`, 'column'),
+      'id',
+      value ? new Alias(colId, 'value') : null
+    ]),
   ]);
 }
 
 export function triggerQuery(column: Column, relation: Expression) {
-  return depsQuery(column, revert(relation));
+  return depsQuery(column, revert(relation), false);
 }
 
 export function revert(exp: Expression, parents: RowExp[] = []): Expression {
@@ -209,20 +213,20 @@ function evalValue(row: any, context: any, exp: any) {
 }
 
 export class Columns implements Pipe {
-  constructor(public columns: (string | Alias)[]) {
+  constructor(public columns: (string | Alias | null)[]) {
 
   }
 
   *pipe(input: Iterable<any>, context: any): Iterable<any> {
     for (const row of input) {
       const result: any = {};
-      for (const column of this.columns) {
+      for (const column of this.columns.filter(Boolean)) {
         if (column instanceof Alias) {
           result[column.column] = evalValue(row, context, column.value);
         } else if (column) {
           result[column] = row[column];
         } else {
-          result[column] = row[column];
+          result[column!] = row[column!];
         }
       }
       yield result;
@@ -230,7 +234,7 @@ export class Columns implements Pipe {
   }
 
   toString(): string {
-    return `SELECT ${this.columns.join(", ")}`;
+    return `SELECT ${this.columns.filter(Boolean).join(", ")}`;
   }
 }
 

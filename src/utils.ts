@@ -145,3 +145,27 @@ export function trims(str: any) {
     .replace(/\)[\s\n\r]+/g, ')')
     .trim();
 }
+
+
+export function log(...args: any[]) {
+  if (process.env.LOGS) {
+    console.log(...args);
+  }
+}
+
+
+export function measureTime(target: any, prop: string, descriptor: PropertyDescriptor) {
+  // if (!process.env.LOGS) return descriptor;
+  const original = descriptor.value;
+  descriptor.value = function (...args: any[]) {
+    const start = Date.now();
+    const result = original.apply(this, args);
+    const end = Date.now();
+    const took = end - start;
+    if (took >= 100) {
+      console.log(`Method ${prop} took ${took}ms`);
+    }
+    return result;
+  };
+  return descriptor;
+}

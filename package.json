@@ -15,6 +15,7 @@
   },
   "scripts": {
     "start": "tsx ./src/index.ts",
+    "dev": "tsx ./src/dev.ts",
     "compile": "tsc --noEmit",
     "test": "jest"
   }

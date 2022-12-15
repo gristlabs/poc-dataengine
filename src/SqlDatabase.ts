@@ -1,45 +1,52 @@
 import {Pipe} from './Queries';
 import BetterSqlite from 'better-sqlite3';
 import {from} from 'fromit';
-import {AddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
-import {IDictionary, RefLike} from './utils';
+import {AddRecord, BulkAddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
+import {IDictionary, log, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {Edge, Graph} from './Graph';
+import fs from "node:fs"
 
 export class SqlDatabase implements IDatabase {
   private _sql: BetterSqlite.Database;
 
   constructor(public filename: string = ':memory:', mode = 'o') {
+    if (mode === 'o') {
+      fs.existsSync(filename) ? fs.unlinkSync(filename) : void 0;
+    }
     this._sql = new BetterSqlite(filename);
     this._sql.prepare('PRAGMA encoding="UTF-8"').run();
+    this._sql.prepare('PRAGMA journal_mode = WAL;').run();
+    this._sql.prepare('PRAGMA synchronous = OFF;').run();
+    this._sql.prepare('PRAGMA trusted_schema = OFF;').run();
     this.init();
   }
 
   private init() {
-    this._sql.prepare("CREATE TABLE IF NOT EXISTS tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
-    this._sql.prepare("CREATE TABLE IF NOT EXISTS columns (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
+    this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
+    this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, tableId TEXT, colId TEXT, rowId INTEGER)").run();
   }
 
   public addTable(tableId: string): void {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS " + tableId + " (id INTEGER)").run();
-    this._sql.prepare("INSERT INTO tables (tableId) VALUES (?)").run(tableId);
+    this._sql.prepare("INSERT INTO _grist_Tables (tableId) VALUES (?)").run(tableId);
   }
 
   public addColumn(tableId: string, colId: string, type?: string | undefined, formula?: string | undefined): void {
     this._sql.prepare("ALTER TABLE " + tableId + " ADD COLUMN " + colId + ` ${mapType(type)}`).run();
-    this._sql.prepare("INSERT INTO columns (parentId, colId, type, formula) VALUES ((SELECT id FROM tables WHERE tableId = ?), ?, ?, ?)").run(tableId, colId, type ?? 'Text', formula ?? '');
+    this._sql.prepare("INSERT INTO _grist_Tables_column (parentId, colId, type, formula) VALUES ((SELECT id FROM _grist_Tables WHERE tableId = ?), ?, ?, ?)").run(tableId, colId, type ?? 'Text', formula ?? '');
   }
 
   public columns(tableId: string) {
     const result = this._sql.prepare(
-      "SELECT * FROM columns JOIN tables on columns.parentId = tables.id where tables.tableId = ? order by columns.id"
+      "SELECT * FROM _grist_Tables_column as columns JOIN _grist_Tables as tables on columns.parentId = tables.id where tables.tableId = ? order by columns.id"
     ).all(tableId).map((row: any) => ({colId: row.colId, type: row.type, formula: row.formula, tableId}));
     return result;
   }
 
   public tables() {
-    return this._sql.prepare("SELECT tableId FROM tables").all().map((row: any) => row.tableId);
+    return this._sql.prepare("SELECT tableId FROM _grist_Tables").all().map((row: any) => row.tableId);
   }
 
   public getTableData(tableId: string): TableData {
@@ -76,6 +83,7 @@ export class SqlDatabase implements IDatabase {
 
   public all(query: string, args: any[] = []) {
     try {
+      log(query);
       return this._sql.prepare(query).all(...args);
     } catch (err) {
       throw err;
@@ -83,6 +91,7 @@ export class SqlDatabase implements IDatabase {
   }
 
   public sql(query: string, args: any[] = []) {
+    log(query);
     return this._sql.prepare(query).run(args);
   }
 
@@ -100,20 +109,42 @@ export class SqlDatabase implements IDatabase {
   }
 
   public AddRecord(action: AddRecord) {
+    const ids = this.BulkAddRecord([
+      'BulkAddRecord',
+      action[1],
+      [action[2]],
+      Object.fromEntries(Object.entries(action[3]).map(([colId, v]) => [colId, [v]]))
+    ]);
+    return ids[0];
+  }
+
+  public BulkAddRecord(action: BulkAddRecord) {
     const tableId = action[1];
-    const rowId = action[2] ?? this.size(tableId) + 1;
-    const values = action[3];
-    this._sql.prepare("INSERT INTO " + tableId + " (id) VALUES (?)").run(rowId);
-    for (const colId in values) {
-      this._sql.prepare("UPDATE " + tableId + " SET " + colId + " = ? WHERE id = ?").run(values[colId], rowId);
-      this.makeChange([tableId, colId, rowId]);
+    const rowIds = action[2];
+    const columns = action[3];
+    if (rowIds.length === 0) return [];
+    // If the first rowId is null, we'll generate new rowIds.
+    if (rowIds[0] === null) {
+      const firstId = this.size(tableId);
+      for (let i = 0; i < rowIds.length; i++) {
+        rowIds[i] = firstId + i + 1
+      }
     }
-    for (const {colId} of this.columns(tableId)) {
-      if (colId in values || colId === 'id') continue;
-      this._sql.prepare("UPDATE " + tableId + " SET " + colId + " = NULL WHERE id = ?").run(rowId);
-      this.makeChange([tableId, colId, rowId]);
-    }
-    return rowId;
+    const colIds = Object.keys(columns);
+    const intStmtSql = `INSERT INTO ${tableId} (${colIds.map(x => x + ", ").join('')} id) VALUES (${colIds.map(x => '?, ').join('')}?)`;
+    const insStmt = this._sql.prepare(intStmtSql);
+    const changeStmt = this._sql.prepare(`INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)`);
+    this._sql.transaction(() => {
+      for (let i = 0; i < rowIds.length; i++) {
+        const rowId = rowIds[i];
+        insStmt.run(...colIds.map(colId => columns[colId][i]), rowId);
+        for(const colId of colIds){
+          changeStmt.run(tableId, colId, rowId);
+        }
+        changeStmt.run(tableId, 'id', rowId);
+      }
+    })();
+    return rowIds;
   }
 
   private makeChange(cell: Cell) {
