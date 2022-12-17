@@ -2,9 +2,9 @@ import {Pipe} from './Queries';
 import BetterSqlite from 'better-sqlite3';
 import {from} from 'fromit';
 import {AddRecord, BulkAddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
-import {IDictionary, log, RefLike} from './utils';
+import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
-import {Edge, Graph} from './Graph';
+import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
 
 export class SqlDatabase implements IDatabase {
@@ -39,14 +39,15 @@ export class SqlDatabase implements IDatabase {
   }
 
   public columns(tableId: string) {
-    const result = this._sql.prepare(
-      "SELECT * FROM _grist_Tables_column as columns JOIN _grist_Tables as tables on columns.parentId = tables.id where tables.tableId = ? order by columns.id"
-    ).all(tableId).map((row: any) => ({colId: row.colId, type: row.type, formula: row.formula, tableId}));
+    const result = this.query(
+      "SELECT * FROM _grist_Tables_column as columns JOIN _grist_Tables as tables on columns.parentId = tables.id where tables.tableId = ? order by columns.id",
+      tableId
+    ).map((row: any) => ({colId: row.colId, type: row.type, formula: row.formula, tableId}));
     return result;
   }
 
   public tables() {
-    return this._sql.prepare("SELECT tableId FROM _grist_Tables").all().map((row: any) => row.tableId);
+    return this.query("SELECT tableId FROM _grist_Tables").map((row: any) => row.tableId);
   }
 
   public getTableData(tableId: string): TableData {
@@ -67,21 +68,22 @@ export class SqlDatabase implements IDatabase {
   }
 
   public clear(): void {
-    this._sql.prepare("DELETE FROM changes").run();
+    this.update("DELETE FROM changes");
   }
 
   public changes(): Cell[] {
-    const result = this._sql.prepare("SELECT * FROM changes").all().map((row: any) => [row.tableId, row.colId, row.rowId]);
+    const result = this.query("SELECT * FROM changes").map((row: any) => [row.tableId, row.colId, row.rowId]);
     return result as Cell[];
   }
 
-  public query(query: Pipe | string, args: any = {}) {
+  public pipeQuery(query: Pipe | string, args: any = {}) {
     const sql = query.toString().replace(/{rowId}/g, args.rowId);
     if (!sql) return [];
-    return this.all(sql);
+    return this.query(sql);
   }
 
-  public all(query: string, args: any[] = []) {
+  @measureTime
+  public query(query: string, ...args: any[]) {
     try {
       log(query);
       return this._sql.prepare(query).all(...args);
@@ -90,11 +92,13 @@ export class SqlDatabase implements IDatabase {
     }
   }
 
-  public sql(query: string, args: any[] = []) {
+  @measureTime
+  public update(query: string, args: any[] = []) {
     log(query);
     return this._sql.prepare(query).run(args);
   }
 
+  @measureTime
   public size(tableId: string): number {
     const result = this._sql.prepare("SELECT COUNT(*) as `cnt` FROM " + tableId).get().cnt ?? 0;
     return result;
@@ -104,6 +108,7 @@ export class SqlDatabase implements IDatabase {
     this._sql.close();
   }
 
+  @measureTime
   public apply(action: any) {
     return (this as any)[action[0]](action);
   }
@@ -138,13 +143,17 @@ export class SqlDatabase implements IDatabase {
       for (let i = 0; i < rowIds.length; i++) {
         const rowId = rowIds[i];
         insStmt.run(...colIds.map(colId => columns[colId][i]), rowId);
-        for(const colId of colIds){
+        for (const colId of colIds) {
           changeStmt.run(tableId, colId, rowId);
         }
         changeStmt.run(tableId, 'id', rowId);
       }
     })();
     return rowIds;
+  }
+
+  public tran(action: () => void) {
+    this._sql.transaction(action)();
   }
 
   private makeChange(cell: Cell) {
@@ -174,8 +183,6 @@ export class SqlDatabase implements IDatabase {
     }
     return rowId;
   }
-
-
 }
 
 function mapType(type?: string | undefined) {
@@ -206,8 +213,9 @@ export class DbDict<K extends any[], V> implements IDictionary<K, V> {
       .map(({name, type}) => `"${name}" ${mapType(type)}`).join(', ');
     const key = from(schema.keys).map(({name}) => `"${name}"`).join(', ');
     const query = `CREATE TABLE IF NOT EXISTS ${name} (${columns}, PRIMARY KEY(${key}))`;
-    db.sql(query);
+    db.update(query);
   }
+  @measureTime
   set(key: K, value: any): void {
     const keys = this.schema.keys.map(({name}) => name);
     const columns = this.schema.keys.concat(this.schema.values).map(({name}) => name).join(', ');
@@ -219,54 +227,61 @@ export class DbDict<K extends any[], V> implements IDictionary<K, V> {
     ON CONFLICT (${keys.join(', ')}) DO UPDATE SET
       ${from(this.schema.values).map(({name}) => `${name} = excluded.${name}`).join(', ')}
   `;
-    this.db.sql(query);
+    this.db.update(query);
   }
   get(key: K): V | undefined;
   get(key: K, def: () => V): V;
+  @measureTime
   get(key: K, def?: () => V): V | undefined {
-    if (!this.has(key)) {
-      if (def) {
-        const value = def();
-        this.set(key, value);
-        return value;
+    if (def) {
+      const value = this.get(key);
+      if (!value) {
+        const result = def();
+        this.set(key, result);
+        return result;
       }
-      return undefined;
     } else {
       const values = this.schema.values.map(({name}) => name);
       const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
-      return this.db.query(`SELECT ${values} FROM ${this.name} WHERE ${filter}`)[0];
+      return this.db.pipeQuery(`SELECT ${values} FROM ${this.name} WHERE ${filter}`)[0];
     }
   }
+  @measureTime
   has(key: K): boolean {
     const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
     const query = `SELECT COUNT(1) as cnt FROM ${this.name} WHERE ${filter} LIMIT 1`;
-    return this.db.query(query)[0].cnt > 0;
+    return this.db.pipeQuery(query)[0].cnt > 0;
   }
+  @measureTime
   delete(key: K): void {
     const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
     const query = `DELETE FROM ${this.name} WHERE ${filter}`;
-    this.db.sql(query);
+    this.db.update(query);
   }
+  @measureTime
   clear(): void {
     const query = `DELETE FROM ${this.name}`;
-    this.db.sql(query);
+    this.db.update(query);
   }
+  @measureTime
   keys(): Iterable<K> {
     const filter = this.schema.keys.map(({name}) => name).join(', ');
     const query = `SELECT ${filter} FROM ${this.name}`;
-    return from(this.db.query(query)).map(row => this.schema.keys.map(({name}) => row[name]) as any);
+    return from(this.db.pipeQuery(query)).map(row => this.schema.keys.map(({name}) => row[name]) as any);
   }
+  @measureTime
   values(): Iterable<V> {
     const filter = this.schema.values.map(({name}) => name).join(', ');
     const query = `SELECT ${filter} FROM ${this.name}`;
-    return this.db.query(query);
+    return this.db.pipeQuery(query);
   }
+  @measureTime
   size(): number {
     return this.db.size(this.name);
   }
   *[Symbol.iterator](): Iterator<[K, V]> {
     const query = `SELECT * FROM ${this.name}`;
-    const rows = this.db.query(query);
+    const rows = this.db.pipeQuery(query);
     for (const row of rows) {
       const key: any = this.schema.keys.map(({name}) => row[name]);
       const obj: any = {};
@@ -275,7 +290,6 @@ export class DbDict<K extends any[], V> implements IDictionary<K, V> {
     }
   }
 }
-
 
 export class DbGraph implements Graph {
   constructor(private db: SqlDatabase) {
@@ -287,37 +301,64 @@ export class DbGraph implements Graph {
       relation Text,
       type TEXT DEFAULT 't'
       , PRIMARY KEY(lTable, lColumn, dTable, dColumn, relation, type))`;
-    db.sql(query);
+    db.update(query);
   }
-  triggerListeners(data: Column): Edge[] {
+  @cached
+  edges(): Edge[] {
+    const query = `SELECT * FROM graph`;
+    return this.db.query(query).map((row) => {
+      return {
+        column: [row.dTable, row.dColumn],
+        listener: [row.lTable, row.lColumn],
+        relation: JSON.parse(row.relation),
+        type: row.type,
+      };
+    });
+  }
+  @cached
+  triggerListeners(data: Column): OutEdge[] {
     const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 't'`;
-    return this.db.all(query, data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
+    return this.db.query(query, ...data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
   }
+  @cached
   orderOnlyListeners(data: Column): Column[] {
     const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 'o'`;
-    return this.db.all(query, data).map((row) => [row.lTable, row.lColumn]);
+    return this.db.query(query, ...data).map((row) => [row.lTable, row.lColumn]);
   }
-  dependencies(listener: Column): Edge[] {
+  @cached
+  dependencies(listener: Column): OutEdge[] {
     const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
-    return this.db.all(query, listener).map((row) => ({column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation)}));
+    return this.db.query(query, ...listener).map((row) => ({column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation)}));
   }
+  @cached
   orderDependencies(listener: Column): Column[] {
     const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 'o'`;
-    return this.db.all(query, listener).map((row) => [row.dTable, row.dColumn]);
+    return this.db.query(query, ...listener).map((row) => [row.dTable, row.dColumn]);
   }
+  @measureTime
   addTriggerDep(listener: Column, data: Column, relation?: any): void {
     relation ??= 'n';
     relation = JSON.stringify(relation);
     const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
       ?, ?, ?, ?, ?, 't'
     )`;
-    this.db.sql(query, [listener[0], listener[1], data[0], data[1], relation]);
+    this.db.update(query, [listener[0], listener[1], data[0], data[1], relation]);
+    this.clearCache();
   }
+  @measureTime
   addOrderDep(listener: Column, data: Column): void {
     const relation = JSON.stringify('*');
     const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
       ?, ?, ?, ?, ?, 'o'
     )`;
-    this.db.sql(query, [listener[0], listener[1], data[0], data[1], relation]);
+    this.db.update(query, [listener[0], listener[1], data[0], data[1], relation]);
+    this.clearCache();
+  }
+  private clearCache() {
+    for (const key in (this as any)) {
+      if (key.endsWith('_cache')) {
+        delete (this as any)[key];
+      }
+    }
   }
 }

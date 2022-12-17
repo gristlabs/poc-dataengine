@@ -32,14 +32,14 @@ test("parts of engine works individually", () => {
   invalidate();
 
   // We don't have any info, so next cell will be undefined.
-  expect(queue.next()).toBeUndefined();
+  expect(queue.nextFormula()).toBeUndefined();
 
   // Inform that this cells still needs to be calculated.
   queue.invalidate(['Table1', 'C', 1]);
   queue.invalidate(['Table1', 'D', 1]);
 
   // Now we have some info, next cell will be C1.
-  expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
+  expect(queue.nextFormula()).toStrictEqual(['Table1', 'C', 1]);
 
   // Eval C formula so that we get some listeners.
   const formulaC = new Formula("rec.A + rec.B");
@@ -52,7 +52,7 @@ test("parts of engine works individually", () => {
   graph.addTriggerDep(['Table1', 'C'], ['Table1', 'A'], 'n');
 
   // Now we have some info, next cell will be C1.
-  expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
+  expect(queue.nextFormula()).toStrictEqual(['Table1', 'C', 1]);
 
   // Try to evaluate it once again, but this time we have some info, to fill up the scope.
   scope.populate(graph.resolve(['Table1', 'C', 1]));
@@ -79,7 +79,7 @@ test("parts of engine works individually", () => {
   invalidate();
 
   // And see if we have some more work to be done.
-  expect(queue.next()).toStrictEqual(['Table1', 'D', 1]);
+  expect(queue.nextFormula()).toStrictEqual(['Table1', 'D', 1]);
 
   // Try to calculate this formula in column D.
   const formulaD = new Formula("rec.B + rec.B + rec.C");
@@ -99,7 +99,7 @@ test("parts of engine works individually", () => {
   queue.done(['Table1', 'D', 1]);
   db.apply(["UpdateRecord", "Table1", 1, {D: 7}]);
   invalidate();
-  expect(queue.next()).toBeUndefined();
+  expect(queue.nextFormula()).toBeUndefined();
 
   // Now we have everything in place, lets see if it works.
   // Lets update A.
@@ -107,7 +107,7 @@ test("parts of engine works individually", () => {
   invalidate();
 
   // Lets see what we need to calculate. First is C as expected.
-  expect(queue.next()).toStrictEqual(['Table1', 'C', 1]);
+  expect(queue.nextFormula()).toStrictEqual(['Table1', 'C', 1]);
 
   // Lets prepare everything.
   scope = new Scope();
@@ -120,7 +120,7 @@ test("parts of engine works individually", () => {
   invalidate();
 
   // And now D.
-  expect(queue.next()).toStrictEqual(['Table1', 'D', 1]);
+  expect(queue.nextFormula()).toStrictEqual(['Table1', 'D', 1]);
   scope = new Scope();
   scope.populate(graph.resolve(['Table1', 'D', 1]));
   rec = new DynamicRec(scope, "Table1", 1);
@@ -130,7 +130,7 @@ test("parts of engine works individually", () => {
   invalidate();
 
   // And now we don't have anything to do.
-  expect(queue.next()).toBeUndefined();
+  expect(queue.nextFormula()).toBeUndefined();
 
   db.close();
 });
@@ -161,7 +161,7 @@ test("same formula as above but with assembled data engine", () => {
 
 
 test("engine works for simple formulas", () => {
-  const db = new InMemoryDatabase();
+  const db = new SqlDatabase();
   const engine = new Engine({db});
 
   engine.apply(['AddTable', 'Table1']);
@@ -189,7 +189,7 @@ test("engine works for simple formulas", () => {
 });
 
 test("engine works for reference formulas", () => {
-  const db = new InMemoryDatabase();
+  const db = new SqlDatabase();
   const engine = new Engine({db});
 
   engine.apply(['AddTable', 'Table1']);
@@ -415,12 +415,10 @@ test("engine works for multiple rows", () => {
     ['AddColumn', 'Orders', 'Total', 'Int', 'rec.Price * rec.Rate'],
   ])
   engine.apply(['BulkAddRecord', 'Tax', [null, null], {Rate: [2, 3]}]);
-  // Add 100_000 orders with tax rate 2.
   const result = engine.apply(['BulkAddRecord', 'Orders', [null, null], {
     Price: [2, 2],
     Tax: [1, 2]
   }]);
-
   expect(result).toEqual([
     ['BulkAddRecord', 'Orders', [1, 2],
       {Price: [2, 2], Tax: [1, 2]}],

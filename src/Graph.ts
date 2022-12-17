@@ -3,16 +3,22 @@ import {from} from 'fromit';
 import {Column, Expression} from './types';
 import {Dictionary, WithRef, Ref, ref} from './utils';
 
-export interface Edge {
+export interface OutEdge {
   column: Column;
   relation: Expression;
 }
 
+export interface Edge extends OutEdge {
+  listener: Column;
+  type: 't' | 'o';
+}
+
 export interface Graph {
-  triggerListeners(dataColumn: Column): Edge[];
+  edges(): Edge[];
+  triggerListeners(dataColumn: Column): OutEdge[];
   orderOnlyListeners(dataColumn: Column): Column[];
   orderDependencies(dataColumn: Column): Column[];
-  dependencies(listener: Column): Edge[];
+  dependencies(listener: Column): OutEdge[];
   addTriggerDep(listener: Column, dataColumn: Column, relation?: Expression): void;
   addOrderDep(listener: Column, dataColumn: Column): void;
 }
@@ -56,7 +62,19 @@ export class MemoryGraph implements Graph {
 
   private nodes = new Dictionary<Ref, Node<Column>>();
 
-  public triggerListeners(node: Column): Edge[] {
+  public edges(): Edge[] {
+    const test = from(this.nodes.values()).map(node => {
+      return node.deps.map(dep => ({
+        listener: node.value,
+        column: dep.data.value,
+        relation: dep.rel,
+        type: dep instanceof OrderEdge ? 'o' : 't'
+      }) as Edge);
+    })
+    return test.flat().toArray();
+  }
+
+  public triggerListeners(node: Column): OutEdge[] {
     if (!this.nodes.has(ref(node))) return [];
     return this.nodes.get(ref(node))!.listeners
       .filter(x => x instanceof TriggerEdge).map(l => ({
@@ -71,7 +89,7 @@ export class MemoryGraph implements Graph {
       .filter(x => x instanceof OrderEdge).map(l => l.formula.value);
   }
 
-  public dependencies(node: Column): Edge[] {
+  public dependencies(node: Column): OutEdge[] {
     if (!this.nodes.has(ref(node))) return [];
     return this.nodes.get(ref(node))!.deps
       .filter(x => x instanceof TriggerEdge).map(l => ({

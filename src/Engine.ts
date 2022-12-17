@@ -1,12 +1,27 @@
 import {IDatabase, InMemoryDatabase} from './Database';
-import {Edge, MemoryGraph, Graph} from './Graph';
-import {depsQuery, triggerQuery, Union} from './Queries';
+import {Graph, MemoryGraph, OutEdge} from './Graph';
+import {depsQuery, triggerQuery} from './GraphQueries';
 import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
-import {Action, AddColumn, AddRecord, AddTable, BulkAddRecord, Cell, CellExp, CellWithData, Column, Expression, sameCell, sameCol, UpdateRecord} from './types';
+import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
+import {
+  Action,
+  AddColumn,
+  AddRecord,
+  AddTable,
+  BulkAddRecord,
+  Cell,
+  CellExp,
+  CellWithData,
+  Column,
+  Expression,
+  sameCell,
+  sameCol,
+  UpdateRecord
+} from './types';
 import {Dictionary, IDictionary, measureTime, OrderedSet, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
-import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
+import {Union} from './Queries';
 
 interface Options {
   db?: IDatabase;
@@ -72,7 +87,7 @@ export class Engine {
     // console.log("Applying...");
     for (const action of actionList) {
       const actionName = action[0];
-      let rows: any= null;
+      let rows: any = null;
       if (actionName in this) {
         rows = (this as any)[action[0]](action);
       } else {
@@ -91,10 +106,11 @@ export class Engine {
       }
     }
 
-    this.recalculate();
+    this.db.tran(() => this.recalculate());
     return this.log;
   }
 
+  @measureTime
   public recalculate() {
     // Now invalidate everything.
     this.invalidate();
@@ -103,7 +119,7 @@ export class Engine {
     // Now bring everything up to date.
     while (max-- > 0) {
       // Get the next formula to invalidate.
-      const formulaCell = this.queue.next();
+      const formulaCell = this.queue.nextFormula();
       if (!formulaCell) {
         // Nothing to do.
         break;
@@ -116,21 +132,7 @@ export class Engine {
       };
       // Prepare the "engine" where we will evaluate the formula.
       // First is an evaluator.
-      const formulaC = new Formula(code);
-      // Next the scope (with all the dependencies).
-      const scope = new Scope();
-      scope.cell = formulaCell;
-      // Copy schema (TODO: it should just read from the database).
-      scope.refs = this.refs;
-      scope.lookups = this.lookups;
-      // Fill up all dependencies and mark relations as resolved. We hope that there are no
-      // more dependencies. // TODO: clear dependencies.
-      scope.populate(this.cellGraph.resolve(formulaCell));
-      // Create a row representation (the rec in the formula).
-      const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
-      // Evaluate the formula, result is either a value or an information that we need to
-      // resolve some dependencies.
-      const result = formulaC.eval(rec);
+      const result = this.evaluateFormula(code, formulaCell);
       if (result instanceof Needs) {
         const listener: Column = Column(...formulaCell)
         const dependency: Column = Column(...result.cell);
@@ -159,6 +161,26 @@ export class Engine {
     if (max <= 0) {
       throw new Error('Too many iterations');
     }
+  }
+
+  @measureTime
+  private evaluateFormula(code: string, formulaCell: Cell) {
+    const formulaC = new Formula(code);
+    // Next the scope (with all the dependencies).
+    const scope = new Scope();
+    scope.cell = formulaCell;
+    // Copy schema (TODO: it should just read from the database).
+    scope.refs = this.refs;
+    scope.lookups = this.lookups;
+    // Fill up all dependencies and mark relations as resolved. We hope that there are no
+    // more dependencies. // TODO: clear dependencies.
+    scope.populate(this.cellGraph.resolve(formulaCell));
+    // Create a row representation (the rec in the formula).
+    const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
+    // Evaluate the formula, result is either a value or an information that we need to
+    // resolve some dependencies.
+    const result = formulaC.eval(rec);
+    return result;
   }
 
   /**
@@ -233,79 +255,123 @@ interface State {
  * Recalc table. A live queue of all cells formulas that need to be recalculated.
  */
 export class FormulaQueue {
+  private cache = new Dictionary<Cell, State>();
+  private inprogress: Cell|null = null;
+  private zeroIndegree:OrderedSet<Cell> |null = null;
   constructor(
     private graph: CellGraph,
     private data: IDictionary<Cell, State> = new Dictionary()) {
-      this.data = new Dictionary();
+    this.cache = new Dictionary<Cell, State>(this.data);
   }
 
   /**
    * Invalidates a single formula cell and all its direct listeners.
    */
   public invalidate(cell: Cell) {
+    const state = this.state(cell);
     // If we are already invalidated, nothing to do.
-    if (this.state(cell) === 'invalidated') return;
+    if (state === 'invalidated') return;
 
     // If we are in progress, we don't update the indegree of our listeners.
-    const wasInProgress = this.state(cell) === 'inprogress';
+    const wasInProgress = state === 'inprogress';
 
     // Calculate indegree of this cell, use only cells that we have in the queue.
     // We will also use order-only deps.
     const indegree = this.dependenciesInRecalc(cell).count();
-    this.data.set(cell, {indegree, status: 'invalidated'});
+    this.update(cell, {indegree, status: 'invalidated'});
     if (wasInProgress) {
       return;
     }
     // Increase indegree of all cells that listen to changes from this cell.
     for (const c of this.listenersInRecalc(cell)) {
-      const s = this.data.get(c)!;
+      const s = this.cache.get(c)!;
       // If the cell is not invalidated, do nothing. It will be invalidated when this cell
       // will be processed (or not if the data won't change).
       if (s.status !== 'invalidated') continue;
       // But if the cell is queued, we need to update its indegree.
       s.indegree = (s.indegree ?? 0) + 1;
-      this.data.set(c, s);
+      this.update(c, s);
     }
   }
 
   private otherCells(cell: Cell) {
-    return from(this.data.keys()).filter(c => ref(c) !== ref(cell));
+    return from(this.cache.keys()).filter(c => ref(c) !== ref(cell));
   }
 
-  public next() {
+  @measureTime
+  public nextFormula() {
+    if (!this.zeroIndegree) {
+      this.zeroIndegree = new OrderedSet(from(this.cache).filter(([_, v]) => v.indegree === 0).map(([cell, _]) => cell));
+      this.inprogress = from(this.cache).filter(([_, v]) => v.status === 'inprogress').map(([cell, _]) => cell).first();
+    }
+    if (this.inprogress) { return this.inprogress; }
+    if (this.zeroIndegree?.length) {
+      const cell = from(this.zeroIndegree).first();
+      const state = this.cache.get(cell)!;
+      state.status = 'inprogress';
+      this.update(cell, state);
+      return cell;
+    }
+
     // If we don't have any things yet return undefined.
-    if (this.data.size() === 0) return undefined;
+    if (this.cache.size() === 0) return undefined;
 
     // Return cell that has inprogress status.
-    const cell = from(this.data.keys()).filter(c => this.state(c) === 'inprogress').first();
+    const cell = from(this.cache).filter(([cell, state]) => state.status === 'inprogress').map(([cell, _]) => cell).first();
     if (cell) {return cell;}
 
     // Return first cell that has indegree 0 and is invalidated.
-    const queue = from(this.data).toArray();
-    const next = from(this.data).filter(([_, v]) => v.status === 'invalidated' && v.indegree === 0).first();
+    const next = from(this.cache).filter(([_, v]) => v.status === 'invalidated' && v.indegree === 0).first();
     if (next) {
       const [cell, state] = next;
       state.status = 'inprogress';
-      this.data.set(cell, state);
+      this.update(cell, state);
       return cell;
     }
 
     throw new Error('Cycle detected');
   }
 
-  public done(cell: Cell) {
-    for (const c of this.listenersInRecalc(cell)) {
-      const s = this.data.get(c)!;
-      if (s.status !== 'invalidated') continue;
-      s.indegree = Math.max(0, (s.indegree ?? 0) - 1);
-      this.data.set(c, s);
+  private update(cell: Cell, state: State) {
+    if (state.indegree === 0 && state.status === 'invalidated') {
+      this.zeroIndegree = this.zeroIndegree ?? new OrderedSet();
+      this.zeroIndegree.add(cell);
+    } else {
+      this.zeroIndegree?.delete(cell);
+    }
+    if (state.status === 'inprogress') {
+      this.inprogress = cell;
+    } else if (this.inprogress && ref(this.inprogress) === ref(cell)) {
+      this.inprogress = null;
+    }
+    this.data.set(cell, state);
+    this.cache.set(cell, state);
+  }
+
+  private remove(cell: Cell) {
+    this.zeroIndegree?.delete(cell);
+    if (this.inprogress && ref(this.inprogress) === ref(cell)) {
+      this.inprogress = null;
     }
     this.data.delete(cell);
+    this.cache.delete(cell);
+  }
+
+  public done(cell: Cell) {
+    this.cache = new Dictionary<Cell, State>(this.data);
+    for (const c of this.listenersInRecalc(cell)) {
+      const s = this.cache.get(c)!;
+      if (s.status !== 'invalidated') continue;
+      s.indegree = Math.max(0, (s.indegree ?? 0) - 1);
+      this.update(c, s);
+    }
+    this.remove(cell);
   }
 
   public listenersInRecalc(cell: Cell) {
     const cellListeners = new OrderedSet(from(this.graph.cellListeners(cell)));
     const orderListeners = new OrderedSet(this.graph.orderOnlyListeners(Column(...cell)));
+    if (cellListeners.length === 0 && orderListeners.length === 0) return from([]);
     const listenersInRecalc = this.otherCells(cell).filter(
       otherCell => cellListeners.has(otherCell) || orderListeners.has(Column(...otherCell))
     );
@@ -315,24 +381,23 @@ export class FormulaQueue {
   public dependenciesInRecalc(cell: Cell) {
     const cellDeps = new OrderedSet<Cell>(from(this.graph.cellDependencies(cell)).map(c => Cell(...c)));
     const orderOnly = new OrderedSet(this.graph.orderDependencies(Column(...cell)));
+    if (cellDeps.length === 0 && orderOnly.length === 0) return from([]);
     const list = this.otherCells(cell).filter(other => cellDeps.has(other) || orderOnly.has(Column(...cell)));
     return list;
   }
 
-
   /////////////////////// Not important stuff ///////////////////////
-
   public static schema = {
     keys: [{name: 'tableId', type: 'string'}, {name: 'columnId', type: 'string'}, {name: 'rowId', type: 'number'}],
     values: [{name: 'indegree', type: 'number'}, {name: 'status', type: 'string'}],
   }
 
   private state(cell: Cell) {
-    return this.data.get(cell)?.status;
+    return this.cache.get(cell)?.status;
   }
 
   public toString() {
-    return from(this.data).map(([c, s]) => `${c} ${s.indegree} ${s.status}`).join('\n');
+    return from(this.cache).map(([c, s]) => `${c} ${s.indegree} ${s.status}`).join('\n');
   }
 }
 
@@ -348,18 +413,23 @@ export class CellGraph implements Graph {
   orderOnlyListeners(dataColumn: Column): Column[] {
     return this.inner.orderOnlyListeners(dataColumn);
   }
+  @measureTime
   addOrderDep(listener: Column, dataColumn: Column): void {
     this.inner.addOrderDep(listener, dataColumn);
   }
-  triggerListeners(data: Column): Edge[] {
+  triggerListeners(data: Column): OutEdge[] {
     return this.inner.triggerListeners(data);
   }
-  dependencies(listener: Column): Edge[] {
+  dependencies(listener: Column): OutEdge[] {
     return this.inner.dependencies(listener);
   }
   orderDependencies(listener: Column): Column[] {
     return this.inner.orderDependencies(listener);
   }
+  edges() {
+    return this.inner.edges();
+  }
+  @measureTime
   addTriggerDep(listener: Column, data: Column, relation?: Expression | undefined): void {
     this.inner.addTriggerDep(listener, data, relation);
   }
@@ -378,14 +448,15 @@ export class CellGraph implements Graph {
         yield query;
       }
     }
-    const query = new Union(Array.from(queries()));
+    const query = new Union(...Array.from(queries()));
     if (!query.pipes.length) return;
-    const result = this.db.query(query, {rowId: cell[2]});
+    const sql = query.toString();
+    const result = this.db.pipeQuery(query, {rowId: cell[2]});
     for (const row of result) {
       const column = row['column'];
-      assert(column);
+      if (!column) throw new Error('No column in row');
       const id = row['id'];
-      assert(id);
+      if (!id) throw new Error('No column in row');
       const tableId = column.split('.')[0];
       const colId = column.split('.')[1];
       yield [tableId, colId, id];
@@ -411,9 +482,10 @@ export class CellGraph implements Graph {
     const queries = from(this.inner.dependencies(Column(...cell))).map(dep => {
       return depsQuery(dep.column, dep.relation);
     });
-    const query = new Union(Array.from(queries));
+    const query = new Union(...queries);
     if (!query.pipes.length) return;
-    const result = this.db.query(query, {rowId: cell[2]});
+    const str = query.toString();
+    const result = this.db.pipeQuery(query, {rowId: cell[2]});
     for (const row of result) {
       const column = row['column'];
       const id = row['id'];
@@ -431,10 +503,13 @@ export class CellGraph implements Graph {
    * returns list of dependencies that the formula has and all data that we have for them. It is
    * used primarily to fill up the scope (the model where we evaluate the formula).
    */
+  @measureTime
   public resolve(cell: Cell): ResolveResult {
+    const cells = Array.from(this.dependenciesRelations(cell));
+    const values = Array.from(this.cellDependencies(cell));
     return {
-      cells: Array.from(this.dependenciesRelations(cell)),
-      values: Array.from(this.cellDependencies(cell)),
+      cells,
+      values,
     }
   }
 }

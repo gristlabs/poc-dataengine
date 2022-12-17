@@ -1,3 +1,5 @@
+import {from} from 'fromit';
+
 export function ref(element: any): Ref {
   if (element === null) throw new Error('Cannot create ref from null');
   if (element === undefined) throw new Error('Cannot create ref from undefined');
@@ -62,6 +64,13 @@ export class OrderedSet<T> {
     return this._array.length;
   }
 
+  public delete(value: RefLike<T>) {
+    const key = ref(value);
+    if (!this._set.has(key)) return;
+    this._set.delete(key);
+    this._array = this._array.filter(v => ref(v) !== key);
+  }
+
   public shift() {
     const value = this._array.shift();
     if (value) this._set.delete(ref(value));
@@ -72,6 +81,14 @@ export class OrderedSet<T> {
 export class Dictionary<K, V> implements IDictionary<K, V> {
   private _values: Map<Ref, V> = new Map();
   private _keys: Map<Ref, K> = new Map();
+
+  constructor(values?: Iterable<[K, V]>) {
+    if (values) {
+      for (const [key, value] of values) {
+        this.set(key, value);
+      }
+    }
+  }
 
   public set(key: K, value: V) {
     this._values.set(ref(key), value);
@@ -153,19 +170,61 @@ export function log(...args: any[]) {
   }
 }
 
+interface Stat {
+  count: number;
+  total: number;
+  min: number;
+  max: number;
+  avg: number;
+}
+
+const stats = new Map<string, Stat>();
+
 
 export function measureTime(target: any, prop: string, descriptor: PropertyDescriptor) {
   // if (!process.env.LOGS) return descriptor;
   const original = descriptor.value;
+  const name = target.constructor?.name;
+  const key = `${name}.${prop}`;
   descriptor.value = function (...args: any[]) {
+    const myStat = stats.get(key) || {count: 0, total: 0, min: -1, max: 0, avg: 0};
     const start = Date.now();
     const result = original.apply(this, args);
     const end = Date.now();
     const took = end - start;
     if (took >= 100) {
-      console.log(`Method ${prop} took ${took}ms`);
+      console.log(`Method ${key} took ${took}ms`);
     }
+    myStat.count++;
+    myStat.total += took;
+    myStat.min = myStat.min === -1 ? took : Math.min(myStat.min, took);
+    myStat.max = Math.max(myStat.max, took);
+    myStat.avg = myStat.total / myStat.count;
+    stats.set(key, myStat);
     return result;
   };
   return descriptor;
+}
+
+export function printStats() {
+  console.log('Stats:');
+  for (const [key, stat] of from(stats).orderBy(x => x[1].total).reverse()) {
+    console.log(`${key}: ${stat.count} calls, ${stat.total}ms total, ${stat.min}ms min, ${stat.max}ms max, ${stat.avg}ms avg`);
+  }
+}
+
+
+export function cached(target: any, propertyKey: string, descriptor: PropertyDescriptor) {
+  const method = descriptor.value;
+  descriptor.value = function(this: any,...args: any[]) {
+    if (!this[`${propertyKey}_cache`]) {
+      this[`${propertyKey}_cache`] = new Map();
+    }
+    const cache = this[`${propertyKey}_cache`];
+    const key = JSON.stringify(args);
+    if (!cache.has(key)) {
+      cache.set(key, method.apply(this, args));
+    }
+    return cache.get(key);
+  };
 }

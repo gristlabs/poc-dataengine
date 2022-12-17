@@ -1,6 +1,6 @@
 import {from} from 'fromit';
 import {Pipe} from './Queries';
-import {Action, AddRecord, Cell, ColumnDef, RemoveRecord, TableData, UpdateRecord} from './types';
+import {Action, AddRecord, BulkAddRecord, Cell, ColumnDef, RemoveRecord, TableData, UpdateRecord} from './types';
 import {Memory, size, set, get, rows} from './Memory';
 import {OrderedSet} from './utils';
 
@@ -37,7 +37,7 @@ export interface IDatabase {
    * Performs a query on the database. Args is a an object for the Pipe abstraction, it primary use now
    * is to hold the {rowId} parameter.
    */
-  query(query: Pipe, args: any): any[];
+  pipeQuery(query: Pipe, args: any): any[];
   /**
    * Reads all tableIds from the database.
    */
@@ -50,6 +50,8 @@ export interface IDatabase {
    * Closes any underlying resources.
    */
   close(): void;
+
+  tran(action: () => void): void;
 }
 
 /////////////////////// For tests, in-memory implementation ///////////////////////
@@ -64,6 +66,10 @@ export class InMemoryDatabase implements IDatabase {
     const table = new InMemoryTable(tableId);
     this._tables.set(tableId, table);
     this.addColumn(tableId, "id", "Int");
+  }
+
+  public tran(action: () => void) {
+    action();
   }
 
   public addColumn(tableId: string, colId: string, type?: string, formula?: string) {
@@ -106,6 +112,18 @@ export class InMemoryDatabase implements IDatabase {
     return rowId;
   }
 
+  public BulkAddRecord(action: BulkAddRecord) {
+    const tableId = action[1];
+    const columns = action[3];
+    const result: number[] = [];
+    for(const [index, row] of action[2].entries()) {
+      const data = Object.fromEntries(Object.keys(columns).map(col => [col, columns[col][index]]));
+      result.push(this.AddRecord(['AddRecord', tableId, row, data]));
+    }
+    return result;
+  }
+
+
   public UpdateRecord(action: UpdateRecord) {
     const tableId = action[1];
     const rowId = action[2] ?? size(this.data, action[1]) + 1;
@@ -141,8 +159,8 @@ export class InMemoryDatabase implements IDatabase {
     }
   }
 
-  public query(query: Pipe, args: any): any {
-    return query.pipe([], {...args, db: this});
+  public pipeQuery(query: Pipe, args: any): any {
+    return query.list({...args, db: this});
   }
 
   public table(tableId: string): any[] {
