@@ -8,12 +8,19 @@ import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
 import {virtualGraph} from './GraphQueries';
 
+function del(file: string) {
+  if (fs.existsSync(file)) fs.unlinkSync(file);
+}
+
 export class SqlDatabase implements IDatabase {
   private _sql: BetterSqlite.Database;
 
   constructor(public filename: string = ':memory:', mode = 'o') {
     if (mode === 'o') {
-      fs.existsSync(filename) ? fs.unlinkSync(filename) : void 0;
+      del(filename);
+      del(filename + '-shm');
+      del(filename + '-wal');
+      del(filename + '-journal');
     }
     this._sql = new BetterSqlite(filename);
     this._sql.prepare('PRAGMA encoding="UTF-8"').run();
@@ -28,6 +35,9 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, tableId TEXT, colId TEXT, rowId INTEGER)").run();
+    this._sql.prepare(`CREATE TABLE IF NOT EXISTS queue (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
+      PRIMARY KEY(tableId, colId, rowId)
+      )`).run();
   }
 
   public addTable(tableId: string): void {

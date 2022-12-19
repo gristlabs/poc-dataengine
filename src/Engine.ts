@@ -1,26 +1,21 @@
 import {IDatabase, InMemoryDatabase} from './Database';
 import {Graph, MemoryGraph, OutEdge} from './Graph';
-import {depsQuery, triggerQuery} from './GraphQueries';
-import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope, Update} from './Scope';
+import {depsQuery} from './GraphQueries';
+import {DynamicRec as DynamicRow, Formula, Needs, ResolveResult, Scope} from './Scope';
 import {DbDict, DbGraph, SqlDatabase} from './SqlDatabase';
 import {
   Action,
   AddColumn,
-  AddRecord,
   AddTable,
-  BulkAddRecord,
   Cell,
   CellExp,
   CellWithData,
   Column,
   Expression,
   RemoveRecord,
-  sameCell,
-  sameCol,
   UpdateRecord
 } from './types';
 import {Dictionary, IDictionary, measureTime, OrderedSet, ref} from './utils';
-import assert from 'assert';
 import {from} from 'fromit';
 import {Constant, Equals, From, Select, Union, Where} from './Queries';
 
@@ -28,6 +23,10 @@ interface Options {
   db?: IDatabase;
   queue?: FormulaQueue;
   graph?: Graph;
+}
+
+export interface IEngine {
+  apply(actions: Action | Action[]): Action[];
 }
 
 /**
@@ -39,24 +38,13 @@ export class Engine {
   private formulas = new Dictionary<Column, string>();
   private refs = new Dictionary<Column, string>();
   private lookups = new Dictionary<Column, Column>();
-  private db: IDatabase;
   private queue: FormulaQueue;
   private log: Action[] = [];
 
-  constructor(public options?: Options) {
-    // Wire up any injected dependencies. By default use in memory structures,
-    // but if we have sql database, we can use it.
-    this.db = options?.db ?? new InMemoryDatabase();
-    const sqlDb = this.db instanceof SqlDatabase ? this.db : undefined;
-    // By default use memory graph, but if we have sql database, we can use dbgraph.
-    const graph = options?.graph ?? (sqlDb ? new DbGraph(sqlDb) : new MemoryGraph());
+  constructor(private db: SqlDatabase) {
+    const graph = new DbGraph(db);
     this.cellGraph = new CellGraph(graph, this.db);
-    // By default use memory queue, but for sql database we can use db queue.
-    // TODO: this should be refactored.
-    this.queue = options?.queue ?? new FormulaQueue(
-      this.cellGraph,
-      sqlDb ? new DbDict(sqlDb, "recalc", FormulaQueue.schema) : new Dictionary()
-    );
+    this.queue = new FormulaQueue(this.cellGraph);
 
     // Read schema from db.
     for (const table of this.db.tables()) {
@@ -466,27 +454,6 @@ export class CellGraph implements Graph {
    * UserTables.
    */
   public *cellListeners(cell: Cell): Iterable<Cell> {
-    // const self = this;
-    // function* queries() {
-    //   for (const listener of self.inner.triggerListeners(Column(...cell))) {
-    //     const query = triggerQuery(listener.column, listener.relation);
-    //     yield query;
-    //   }
-    // }
-    // const query = new Union(...Array.from(queries()));
-    // if (!query.pipes.length) return;
-    // const sql = query.toString();
-    // const result = this.db.pipeQuery(query, {rowId: cell[2]});
-    // for (const row of result) {
-    //   const column = row['column'];
-    //   if (!column) throw new Error('No column in row');
-    //   const id = row['id'];
-    //   if (!id) throw new Error('No column in row');
-    //   const tableId = column.split('.')[0];
-    //   const colId = column.split('.')[1];
-    //   yield [tableId, colId, id];
-    // }
-
     const query = new From("deps")
       .pipe(new Where(
         new Equals("rTable", new Constant(cell[0])),

@@ -31,7 +31,8 @@ const engine = new Engine({db});
 taxSchema(engine);
 // Add 2 tax rates.
 engine.apply(['BulkAddRecord', 'Tax', [null, null], {Rate: [2, 3]}]);
-const count = 3000;
+const count = 1000;
+console.log('count', count);
 // Add 100_000 orders with tax rate 2.
 engine.apply(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),
