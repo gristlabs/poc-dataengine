@@ -1,4 +1,5 @@
-import {ColumnAlias, Constant, Equals, From, In, Pipe, Select, Where} from './Queries';
+import {Edge} from './Graph';
+import {ColumnAlias, Constant, Equals, From, In, Pipe, Select, Union, Where} from './Queries';
 import {isCellExp, isFilterExp as isFilterExp, Expression, isConstant, RowExp, Column} from './types';
 
 // Here is sample graph for a formula F = $A.B.C
@@ -14,15 +15,6 @@ import {isCellExp, isFilterExp as isFilterExp, Expression, isConstant, RowExp, C
 
 export function depsQuery(column: Column, relation: Expression, value = true) {
   const [tableId, colId] = column;
-  // return new Select([
-  //   new From(tableId),
-  //   new Where(new In('id', convert(relation))),
-  //   new Columns([
-  //     new Alias(`"${tableId}.${colId}"`, 'column'),
-  //     'id',
-  //     value ? new Alias(colId, 'value') : null
-  //   ]),
-  // ]);
   return new From(tableId)
     .pipe(new Where(new In('id', convert(relation))))
     .pipe(new Select(
@@ -59,43 +51,25 @@ export function revert(exp: Expression, parents: RowExp[] = []): Expression {
   }
 }
 
-
 export function convert(exp: Expression): Pipe {
   if (isCellExp(exp)) {
     const [table, column, row] = exp;
-    // return new Select([
-    //   new From(table),
-    //   new Where(filter('id', row)),
-    //   new Columns([new Alias(column, 'id')]),
-    // ]);
     return new From(table)
       .pipe(new Where(filter('id', row)))
       .pipe(new Select(new ColumnAlias(column, 'id')));
   } else if (isFilterExp(exp)) {
     const [table, column, row] = exp;
-    // return new Select([
-    //   new From(table),
-    //   new Where(filter(column, row)),
-    //   new Columns(['id']),
-    // ]);
     return new From(table)
       .pipe(new Where(filter(column, row)))
       .pipe(new Select('id'));
   } else if (exp === 'n') {
-    // return new Select([
-    //   new Columns([new Alias('{rowId}', 'id')])
-    // ]);
     return new Select(new Constant('{rowId}', 'id'));
   } else {
-    // return new Select([
-    //   new Columns([new Alias(new Constant(exp), 'id')])
-    // ]);
     return new Select(new Constant(exp, 'id'));
   }
 
   function filter(column: string, exp: Expression) {
     if (exp === 'n') {
-      // return new Equals(column, '{rowId}');
       return new Equals(column, new Constant('{rowId}'));
     } else if (isConstant(exp)) {
       return new Equals(column, new Constant(exp));
@@ -103,4 +77,86 @@ export function convert(exp: Expression): Pipe {
       return new In(column, convert(exp));
     }
   }
+}
+
+
+export function virtualGraph(edges: Edge[]) {
+  return new Union(...edges.map(virtualEdge));
+}
+
+function virtualEdge(edge: Edge) {
+  const left = edge.listener;
+  const right = edge.column;
+  const rel = edge.relation;
+  const leftTable = left[0];
+  const leftColumn = left[1];
+  const rightTable = right[0];
+  const rightColumn = right[1];
+
+  const froms: From[] = [];
+  const wheres: Where[] = [];
+  // First add left and right tables.
+  let aliasCount = 0;
+  froms.push(new From(leftTable, `T${aliasCount++}`));
+  froms.push(new From(rightTable, `T${aliasCount++}`));
+
+  const leftAlias = `T${aliasCount - 2}`;
+  const rightAlias = `T${aliasCount - 1}`;
+
+  // Now lets filter relations.
+  let current: Expression = rel;
+  let lastAlias = rightAlias;
+  let lastColumn = 'id';
+
+  while (true) {
+    if (current === 'n') {
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${leftAlias}.id`)
+      ));
+      break;
+    } else if (isCellExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.${current[1]}`)
+      ));
+      current = current[2];
+      lastAlias = alias;
+      lastColumn = 'id';
+    } else if (isFilterExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.id`)
+      ));
+      lastAlias = alias;
+      lastColumn = current[1];
+      current = current[2];
+    } else {
+      throw new Error("Unknown expression");
+    }
+  }
+
+  // Now lets create a query.
+  // First we need to merge wheres.
+  const where = Where.merge(...wheres);
+  // Now we need to merge froms.
+  const from = From.merge(...froms);
+  // Now lets generate Select.
+  const select = new Select(
+    new Constant(leftTable, 'tListener'),
+    new Constant(leftColumn, 'tColumn'),
+    new ColumnAlias(`${leftAlias}.id`, 'tId'),
+    new Constant(rightTable, 'tDependency'),
+    new Constant(rightColumn, 'dColumn'),
+    new ColumnAlias(`${rightAlias}.id`, 'dId'),
+  );
+
+  // and create a query.
+  const query = from.pipe(where).pipe(select);
+  return query;
 }

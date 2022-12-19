@@ -1,11 +1,12 @@
 import {Pipe} from './Queries';
 import BetterSqlite from 'better-sqlite3';
 import {from} from 'fromit';
-import {AddRecord, BulkAddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
+import {Action, AddRecord, BulkAddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
 import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
+import {virtualGraph} from './GraphQueries';
 
 export class SqlDatabase implements IDatabase {
   private _sql: BetterSqlite.Database;
@@ -109,7 +110,7 @@ export class SqlDatabase implements IDatabase {
   }
 
   @measureTime
-  public apply(action: any) {
+  public apply(action: Action) {
     return (this as any)[action[0]](action);
   }
 
@@ -360,5 +361,11 @@ export class DbGraph implements Graph {
         delete (this as any)[key];
       }
     }
+  }
+
+  public updateGraph() {
+    const query = virtualGraph(this.edges());
+    this.db.update(`DROP VIEW IF EXISTS deps`);
+    this.db.update(`CREATE VIEW deps AS ${query.toString()}`);
   }
 }

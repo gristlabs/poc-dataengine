@@ -87,5 +87,5 @@ test("creates sql", () => {
     .pipe(new From("test"))
     .pipe(new Select(new Constant(1, "id")))
     .toString()
-  ).toEqual("SELECT 1 AS id FROM choices,test");
+  ).toEqual("SELECT 1 AS id FROM choices, test");
 });

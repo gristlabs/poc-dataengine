@@ -1,0 +1,204 @@
+import {Edge} from './Graph';
+import {virtualGraph} from './GraphQueries';
+import {ColumnAlias, Constant, Equals, From, Select, Union, Where} from './Queries';
+import {DbGraph, SqlDatabase} from './SqlDatabase';
+import {CellExp, CellFilter, Expression, isCellExp, isFilterExp} from './types';
+import {trims} from './utils';
+
+// Here is sample graph for a formula F = $A.B.C
+// Here is how we store dependencies:
+// (T, F, n) -> (T, A, n)
+// (T, F, n) -> (T, B, *(T, A, n)) // *(T, A, n) is a cell expression, it means get value from A column in n row
+// (T, F, n) -> (T, C, *(T, B, *(T, A, n)))
+
+// Here is how we calculate listeners (a reversed graph):
+// (T, A, n) -> (T, F, n)
+// (T, B, n) -> (T, F, [T, A, n]) // [] means get all ids from T where A in n (where N can be array)
+// (T, C, n) -> (T, F, [T, A, [T, B, n]])
+
+test("simple expression works", () => {
+  // Lets create some graph.
+  const db = new SqlDatabase();
+  const graph = new DbGraph(db);
+
+  // Add 2 columns and formula that is sum of them.
+  graph.addTriggerDep(['T', 'S'], ['T', 'A'], 'n');
+  graph.addTriggerDep(['T', 'S'], ['T', 'B'], CellExp('T', 'A', 'n'));
+
+  // Lets test the query.
+  const query = virtualGraph(graph.edges());
+
+  expect(query.toString()).toBe(trims`
+  
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'A' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1
+WHERE
+  T1.id = T0.id
+UNION
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'B' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1,
+  T AS T2
+WHERE
+  T1.id = T2.A
+  AND T2.id = T0.id
+
+  `);
+
+  // Lets create this query as a view.
+  graph.updateGraph();
+
+  // Lets add some data, and see if it works.
+  db.addTable("T");
+  db.addColumn("T", "A");
+  db.addColumn("T", "B");
+  db.addColumn("T", "S");
+
+  // Lets add some record.
+  db.apply(['AddRecord', 'T', null, {A: 1, B: 2}]);
+
+  // Lets see if it works.
+  const deps = db.query(`SELECT * FROM deps`);
+  expect(deps).toEqual([{
+    dColumn: 'A',
+    dId: 1,
+    tColumn: 'S',
+    tDependency: 'T',
+    tId: 1,
+    tListener: 'T'
+  },
+  {
+    dColumn: 'B',
+    dId: 1,
+    tColumn: 'S',
+    tDependency: 'T',
+    tId: 1,
+    tListener: 'T'
+  }]);
+
+  db.close();
+});
+
+test("simple filter expression works", () => {
+  // Lets create some graph.
+  const db = new SqlDatabase();
+  const graph = new DbGraph(db);
+
+  // Add 2 columns and formula that is sum of them.
+  graph.addTriggerDep(['T', 'S'], ['T', 'A'], 'n');
+  graph.addTriggerDep(['T', 'S'], ['T', 'B'], CellFilter('T', 'A', 'n'));
+
+  // Lets test the query.
+  const query = virtualGraph(graph.edges());
+
+  expect(query.toString()).toBe(trims`
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'A' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1
+WHERE
+  T1.id = T0.id
+UNION
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'B' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1,
+  T AS T2
+WHERE
+  T1.id = T2.id
+  AND T2.A = T0.id
+  `);
+
+  db.close();
+});
+
+
+test("more complex queries", () => {
+  // Lets create some graph.
+  const db = new SqlDatabase();
+  const graph = new DbGraph(db);
+
+  // Add 2 columns and formula that is sum of them.
+  graph.addTriggerDep(['T', 'S'], ['T', 'A'], 'n');
+  graph.addTriggerDep(['T', 'S'], ['T', 'B'], CellExp('T', 'A', 'n'));
+  graph.addTriggerDep(['T', 'S'], ['T', 'C'], CellExp('T', 'B', CellExp('T', 'A', 'n')));
+
+  // Lets test the query.
+  const query = virtualGraph(graph.edges());
+
+  expect(query.toString()).toBe(trims`
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'A' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1
+WHERE
+  T1.id = T0.id
+UNION
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'B' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1,
+  T AS T2
+WHERE
+  T1.id = T2.A
+  AND T2.id = T0.id
+UNION
+SELECT
+  'T' AS tListener,
+  'S' AS tColumn,
+  T0.id AS tId,
+  'T' AS tDependency,
+  'C' AS dColumn,
+  T1.id AS dId
+FROM
+  T AS T0,
+  T AS T1,
+  T AS T2,
+  T AS T3
+WHERE
+  T1.id = T2.B
+  AND T2.id = T3.A
+  AND T3.id = T0.id
+  `);
+
+  db.close();
+});

@@ -95,8 +95,16 @@ export class From extends BasePipe {
     const selects = all.filter(pipe => pipe instanceof Select);
     const SELECT = selects.map(p => p.toString()).join(" ");
     const WHERE = wheres.map(p => p.toString()).join(" ");
-    const FROM = froms.length ? [from(froms).first().sql(),...from(froms).skip(1).map(p => p.sql(false))].join(",") : "";
+    const FROM = froms.length ? [from(froms).first().sql(),...from(froms).skip(1).map(p => p.sql(false))].join(", ") : "";
     return [SELECT, FROM, WHERE].filter(s => s).join(" ");
+  }
+
+  static merge(...rest: From[]) {
+    const result = rest.shift()!
+    for (const from of rest) {
+      result.pipe(from);
+    }
+    return result;
   }
 }
 
@@ -184,6 +192,10 @@ export class Where extends BasePipe {
   }
   toString() {
     return `WHERE ${this.conditions.map(condition => condition.toString()).join(" AND ")}`;
+  }
+  static merge(...wheres: Where[]): Where {
+    const conditions = wheres.map(w => w.conditions).reduce((a, b) => [...a, ...b], []);
+    return new Where(...conditions);
   }
 }
 
