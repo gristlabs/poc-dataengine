@@ -81,7 +81,7 @@ export function convert(exp: Expression): Pipe {
 
 
 export function virtualGraph(edges: Edge[]) {
-  return new Union(...edges.map(virtualEdge));
+  return new Union(...edges.filter(e => e.relation !== '*').map(virtualEdge));
 }
 
 function virtualEdge(edge: Edge) {
@@ -148,12 +148,12 @@ function virtualEdge(edge: Edge) {
   const from = From.merge(...froms);
   // Now lets generate Select.
   const select = new Select(
-    new Constant(leftTable, 'tListener'),
-    new Constant(leftColumn, 'tColumn'),
-    new ColumnAlias(`${leftAlias}.id`, 'tId'),
-    new Constant(rightTable, 'tDependency'),
-    new Constant(rightColumn, 'dColumn'),
-    new ColumnAlias(`${rightAlias}.id`, 'dId'),
+    new Constant(leftTable, 'lTable'),
+    new Constant(leftColumn, 'lColumn'),
+    new ColumnAlias(`${leftAlias}.id`, 'lRow'),
+    new Constant(rightTable, 'rTable'),
+    new Constant(rightColumn, 'rColumn'),
+    new ColumnAlias(`${rightAlias}.id`, 'rRow'),
   );
 
   // and create a query.

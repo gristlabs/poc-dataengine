@@ -163,7 +163,7 @@ export class Select extends BasePipe {
   }
 }
 
-export type ColumnType = ColumnAlias | string;
+export type ColumnExpression = ColumnAlias | string;
 
 export class ColumnAlias {
   constructor(public name: string, public alias?: string) {
@@ -216,7 +216,7 @@ export class Constant {
   }
 }
 
-type Expression = ColumnType | Constant;
+type Expression = ColumnExpression | Constant;
 
 export class Equals implements Condition {
   constructor(public left: Expression, public right: Expression) {
@@ -226,11 +226,12 @@ export class Equals implements Condition {
     const right = this.evaluate(this.right, row, context);
     return left === right;
   }
-  evaluate(column: Expression, row: any, context: any): any {
-    if (column instanceof Constant) {
-      return column.value;
+  evaluate(exp: Expression, row: any, context: any): any {
+    if (typeof exp === 'number') return exp;
+    if (exp instanceof Constant) {
+      return exp.value;
     } else {
-      return evalExpression(row, column, context);
+      return evalExpression(row, exp, context);
     }
   }
   toString() {
@@ -239,7 +240,7 @@ export class Equals implements Condition {
 }
 
 export class In implements Condition {
-  constructor(public left: ColumnType, public right: Pipe) {
+  constructor(public left: ColumnExpression, public right: Pipe) {
   }
   match(row: any, context: any): boolean {
     const left = evalExpression(row, this.left, context);

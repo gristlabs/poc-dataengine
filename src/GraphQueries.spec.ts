@@ -31,12 +31,12 @@ test("simple expression works", () => {
   expect(query.toString()).toBe(trims`
   
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'A' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'A' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1
@@ -44,12 +44,12 @@ WHERE
   T1.id = T0.id
 UNION
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'B' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'B' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1,
@@ -75,20 +75,20 @@ WHERE
   // Lets see if it works.
   const deps = db.query(`SELECT * FROM deps`);
   expect(deps).toEqual([{
-    dColumn: 'A',
-    dId: 1,
-    tColumn: 'S',
-    tDependency: 'T',
-    tId: 1,
-    tListener: 'T'
+    lColumn: 'S',
+    lRow: 1,
+    lTable: 'T',
+    rColumn: 'A',
+    rRow: 1,
+    rTable: 'T'
   },
   {
-    dColumn: 'B',
-    dId: 1,
-    tColumn: 'S',
-    tDependency: 'T',
-    tId: 1,
-    tListener: 'T'
+    lColumn: 'S',
+    lRow: 1,
+    lTable: 'T',
+    rColumn: 'B',
+    rRow: 1,
+    rTable: 'T'
   }]);
 
   db.close();
@@ -108,12 +108,12 @@ test("simple filter expression works", () => {
 
   expect(query.toString()).toBe(trims`
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'A' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'A' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1
@@ -121,12 +121,12 @@ WHERE
   T1.id = T0.id
 UNION
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'B' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'B' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1,
@@ -154,13 +154,14 @@ test("more complex queries", () => {
   const query = virtualGraph(graph.edges());
 
   expect(query.toString()).toBe(trims`
-SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'A' AS dColumn,
-  T1.id AS dId
+
+  SELECT
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'A' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1
@@ -168,12 +169,12 @@ WHERE
   T1.id = T0.id
 UNION
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'B' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'B' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1,
@@ -183,12 +184,12 @@ WHERE
   AND T2.id = T0.id
 UNION
 SELECT
-  'T' AS tListener,
-  'S' AS tColumn,
-  T0.id AS tId,
-  'T' AS tDependency,
-  'C' AS dColumn,
-  T1.id AS dId
+  'T' AS lTable,
+  'S' AS lColumn,
+  T0.id AS lRow,
+  'T' AS rTable,
+  'C' AS rColumn,
+  T1.id AS rRow
 FROM
   T AS T0,
   T AS T1,
@@ -198,6 +199,7 @@ WHERE
   T1.id = T2.B
   AND T2.id = T3.A
   AND T3.id = T0.id
+
   `);
 
   db.close();

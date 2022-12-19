@@ -23,6 +23,7 @@ export class SqlDatabase implements IDatabase {
     this.init();
   }
 
+
   private init() {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
@@ -153,6 +154,14 @@ export class SqlDatabase implements IDatabase {
     return rowIds;
   }
 
+
+  public touch(tableId: string, rowId: number): void {
+    this.makeChange([tableId, 'id', rowId]);
+    for (const {colId} of this.columns(tableId)) {
+      this.makeChange([tableId, colId, rowId]);
+    }
+  }
+
   public tran(action: () => void) {
     this._sql.transaction(action)();
   }
@@ -179,9 +188,6 @@ export class SqlDatabase implements IDatabase {
     const tableId = action[1];
     const rowId = action[2];
     this._sql.prepare("DELETE FROM " + tableId + " WHERE id = ?").run(rowId);
-    for (const {colId} of this.columns(tableId)) {
-      this.makeChange([tableId, colId, rowId]);
-    }
     return rowId;
   }
 }
@@ -362,10 +368,11 @@ export class DbGraph implements Graph {
       }
     }
   }
-
   public updateGraph() {
     const query = virtualGraph(this.edges());
     this.db.update(`DROP VIEW IF EXISTS deps`);
-    this.db.update(`CREATE VIEW deps AS ${query.toString()}`);
+    this.db.update(`CREATE VIEW deps AS ${query.toString() || EMPTY_GRAPH}`);
   }
 }
+
+const EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow FROM (SELECT 1 WHERE 0)';

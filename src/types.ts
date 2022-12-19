@@ -28,7 +28,7 @@ export function $row(cell: CellLike | CellExp) {
 }
 
 export type N = 'n';
-export type Expression = N | CellExp | CellFilter | number;
+export type Expression = N | CellExp | CellFilter | number | '*';
 export type RowExp = CellExp | CellFilter;
 export type CellExp = [string, string, Expression];
 export type CellFilter = [string, string, Expression, 'f'];

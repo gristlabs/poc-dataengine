@@ -182,7 +182,7 @@ const stats = new Map<string, Stat>();
 
 
 export function measureTime(target: any, prop: string, descriptor: PropertyDescriptor) {
-  // if (!process.env.LOGS) return descriptor;
+  if (!process.env.LOGS) return descriptor;
   const original = descriptor.value;
   const name = target.constructor?.name;
   const key = `${name}.${prop}`;

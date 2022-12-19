@@ -14,6 +14,7 @@ import {
   CellWithData,
   Column,
   Expression,
+  RemoveRecord,
   sameCell,
   sameCol,
   UpdateRecord
@@ -21,7 +22,7 @@ import {
 import {Dictionary, IDictionary, measureTime, OrderedSet, ref} from './utils';
 import assert from 'assert';
 import {from} from 'fromit';
-import {Union} from './Queries';
+import {Constant, Equals, From, Select, Union, Where} from './Queries';
 
 interface Options {
   db?: IDatabase;
@@ -203,13 +204,27 @@ export class Engine {
         yield* self.cellGraph.cellListeners(cell)
       }
     }
-    return Array.from(allListeners());
+    const result = Array.from(allListeners());
+    return result;
   }
 
   ///////////////////////////   Actions implementation  ///////////////////////////
 
   private AddTable(action: AddTable) {
     this.db.addTable(action[1]);
+  }
+
+  private RemoveRecord(action: RemoveRecord) {
+    // Before removing, we need to invalidate all listeners of this row.
+    const [_, tableId, rowId] = action;
+    // Mark whole row as changed.
+    this.db.touch(tableId, rowId);
+    // Invalidate all listeners
+    this.invalidate();
+    // Mark all things as done in this row (we won't be updating it).
+    this.queue.removeRow(tableId, rowId);
+    // Now remove the row.
+    this.db.apply(action);
   }
 
   private AddColumn(action: AddColumn) {
@@ -256,8 +271,8 @@ interface State {
  */
 export class FormulaQueue {
   private cache = new Dictionary<Cell, State>();
-  private inprogress: Cell|null = null;
-  private zeroIndegree:OrderedSet<Cell> |null = null;
+  private inprogress: Cell | null = null;
+  private zeroIndegree: OrderedSet<Cell> | null = null;
   constructor(
     private graph: CellGraph,
     private data: IDictionary<Cell, State> = new Dictionary()) {
@@ -304,7 +319,7 @@ export class FormulaQueue {
       this.zeroIndegree = new OrderedSet(from(this.cache).filter(([_, v]) => v.indegree === 0).map(([cell, _]) => cell));
       this.inprogress = from(this.cache).filter(([_, v]) => v.status === 'inprogress').map(([cell, _]) => cell).first();
     }
-    if (this.inprogress) { return this.inprogress; }
+    if (this.inprogress) {return this.inprogress;}
     if (this.zeroIndegree?.length) {
       const cell = from(this.zeroIndegree).first();
       const state = this.cache.get(cell)!;
@@ -386,6 +401,11 @@ export class FormulaQueue {
     return list;
   }
 
+  public removeRow(tableId: string, rowId: number) {
+    from(this.cache.keys())
+      .filter(([t, _, r]) => t === tableId && r === rowId).forEach(c => this.done(c));
+  }
+
   /////////////////////// Not important stuff ///////////////////////
   public static schema = {
     keys: [{name: 'tableId', type: 'string'}, {name: 'columnId', type: 'string'}, {name: 'rowId', type: 'number'}],
@@ -408,6 +428,7 @@ export class CellGraph implements Graph {
   constructor(private inner: Graph = new MemoryGraph(), private db: IDatabase) {
   }
 
+
   /////////////////// Graph implementation ///////////////////////
 
   orderOnlyListeners(dataColumn: Column): Column[] {
@@ -416,6 +437,7 @@ export class CellGraph implements Graph {
   @measureTime
   addOrderDep(listener: Column, dataColumn: Column): void {
     this.inner.addOrderDep(listener, dataColumn);
+    this.updateGraph();
   }
   triggerListeners(data: Column): OutEdge[] {
     return this.inner.triggerListeners(data);
@@ -432,8 +454,11 @@ export class CellGraph implements Graph {
   @measureTime
   addTriggerDep(listener: Column, data: Column, relation?: Expression | undefined): void {
     this.inner.addTriggerDep(listener, data, relation);
+    this.updateGraph();
   }
-
+  updateGraph(): void {
+    this.inner.updateGraph();
+  }
   /////////////////// Extra methods ///////////////////////
 
   /**
@@ -441,24 +466,42 @@ export class CellGraph implements Graph {
    * UserTables.
    */
   public *cellListeners(cell: Cell): Iterable<Cell> {
-    const self = this;
-    function* queries() {
-      for (const listener of self.inner.triggerListeners(Column(...cell))) {
-        const query = triggerQuery(listener.column, listener.relation);
-        yield query;
-      }
-    }
-    const query = new Union(...Array.from(queries()));
-    if (!query.pipes.length) return;
+    // const self = this;
+    // function* queries() {
+    //   for (const listener of self.inner.triggerListeners(Column(...cell))) {
+    //     const query = triggerQuery(listener.column, listener.relation);
+    //     yield query;
+    //   }
+    // }
+    // const query = new Union(...Array.from(queries()));
+    // if (!query.pipes.length) return;
+    // const sql = query.toString();
+    // const result = this.db.pipeQuery(query, {rowId: cell[2]});
+    // for (const row of result) {
+    //   const column = row['column'];
+    //   if (!column) throw new Error('No column in row');
+    //   const id = row['id'];
+    //   if (!id) throw new Error('No column in row');
+    //   const tableId = column.split('.')[0];
+    //   const colId = column.split('.')[1];
+    //   yield [tableId, colId, id];
+    // }
+
+    const query = new From("deps")
+      .pipe(new Where(
+        new Equals("rTable", new Constant(cell[0])),
+        new Equals("rColumn", new Constant(cell[1])),
+        new Equals("rRow", new Constant(cell[2]))
+      ))
+      .pipe(new Select("lTable", "lColumn", "lRow"));
+
     const sql = query.toString();
-    const result = this.db.pipeQuery(query, {rowId: cell[2]});
+    const result = this.db.pipeQuery(query, {});
+
     for (const row of result) {
-      const column = row['column'];
-      if (!column) throw new Error('No column in row');
-      const id = row['id'];
-      if (!id) throw new Error('No column in row');
-      const tableId = column.split('.')[0];
-      const colId = column.split('.')[1];
+      const tableId = row['lTable'];
+      const colId = row['lColumn'];
+      const id = row['lRow'];
       yield [tableId, colId, id];
     }
   }

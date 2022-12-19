@@ -2,7 +2,7 @@ import {InMemoryDatabase} from './Database';
 import {CellGraph, Engine, FormulaQueue} from './Engine';
 import {MemoryGraph} from './Graph';
 import {DynamicRec, Formula, Needs, Scope} from './Scope';
-import {SqlDatabase} from './SqlDatabase';
+import {DbGraph, SqlDatabase} from './SqlDatabase';
 import {CellExp} from './types';
 
 test("parts of engine works individually", () => {
@@ -15,7 +15,8 @@ test("parts of engine works individually", () => {
   db.apply(["AddRecord", "Table1", 1, {A: 1, B: 2}]);
 
   // Create a graph - a central point to organize everything.
-  const graph = new CellGraph(new MemoryGraph(), db);
+  const graph = new CellGraph(new DbGraph(db), db);
+  graph.updateGraph();
 
   // Create a queue where all invalidated formulas will wait.
   const queue = new FormulaQueue(graph);

@@ -34,6 +34,10 @@ export interface IDatabase {
    */
   changes(): Cell[];
   /**
+   * Marks whole row as changed. Useful for removes and adds.
+   */
+  touch(tableId: string, rowId: number): void;
+  /**
    * Performs a query on the database. Args is a an object for the Pipe abstraction, it primary use now
    * is to hold the {rowId} parameter.
    */
@@ -112,6 +116,13 @@ export class InMemoryDatabase implements IDatabase {
     return rowId;
   }
 
+  public touch(tableId: string, rowId: number) {
+    this._changes.push([tableId, 'id', rowId]);
+    for (const colId of this._tables.get(tableId)!.columns.keys()) {
+      this._changes.push([tableId, colId, rowId]);
+    }
+  }
+
   public BulkAddRecord(action: BulkAddRecord) {
     const tableId = action[1];
     const columns = action[3];
@@ -144,7 +155,6 @@ export class InMemoryDatabase implements IDatabase {
     const rowId = action[2];
     for (const colId of this._tables.get(tableId)!.columns.keys()) {
       set(this.data, [tableId, colId, rowId], undefined);
-      this._changes.push([tableId, colId, rowId]);
     }
     return rowId;
   }
@@ -153,11 +163,6 @@ export class InMemoryDatabase implements IDatabase {
     this.apply(['AddRecord', tableId, null, values]);
   }
 
-  public touch(tableId: string, rowId: number, colIds: string[]) {
-    for (const colId of colIds) {
-      this._changes.push([tableId, colId, rowId]);
-    }
-  }
 
   public pipeQuery(query: Pipe, args: any): any {
     return execute(query, {...args, db: this});

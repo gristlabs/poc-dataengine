@@ -21,6 +21,7 @@ export interface Graph {
   dependencies(listener: Column): OutEdge[];
   addTriggerDep(listener: Column, dataColumn: Column, relation?: Expression): void;
   addOrderDep(listener: Column, dataColumn: Column): void;
+  updateGraph(): void;
 }
 
 //////////////////////// In memory implementations, not important ////////////////////////
@@ -58,6 +59,8 @@ class Node<T = any> implements WithRef {
 }
 
 export class MemoryGraph implements Graph {
+  updateGraph(): void {
+  }
 
 
   private nodes = new Dictionary<Ref, Node<Column>>();
