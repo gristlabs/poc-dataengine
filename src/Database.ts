@@ -1,5 +1,5 @@
 import {from} from 'fromit';
-import {Pipe} from './Queries';
+import {execute, Pipe} from './Queries';
 import {Action, AddRecord, BulkAddRecord, Cell, ColumnDef, RemoveRecord, TableData, UpdateRecord} from './types';
 import {Memory, size, set, get, rows} from './Memory';
 import {OrderedSet} from './utils';
@@ -160,7 +160,7 @@ export class InMemoryDatabase implements IDatabase {
   }
 
   public pipeQuery(query: Pipe, args: any): any {
-    return query.list({...args, db: this});
+    return execute(query, {...args, db: this});
   }
 
   public table(tableId: string): any[] {

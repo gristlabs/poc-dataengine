@@ -489,8 +489,8 @@ export class CellGraph implements Graph {
     for (const row of result) {
       const column = row['column'];
       const id = row['id'];
-      assert(column);
-      assert(column.includes('.'));
+      if (!column || !id) throw new Error('No column or id in row');
+      if (!column.includes('.')) throw new Error('Column should be in format table.column');
       const tableId = column.split('.')[0];
       const colId = column.split('.')[1];
       const value = row['value'];

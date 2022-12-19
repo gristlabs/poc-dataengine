@@ -2,47 +2,40 @@ import {from} from 'fromit';
 
 export interface Pipe {
   pipe(pipe: Pipe): Pipe;
-  iterate(context: any): Iterable<any>;
-  list(context: any): Iterable<any>;
+  transform(rows: Iterable<any>|null, context?: any): Iterable<any>;
   toString(): string;
 }
 
+export function execute(pipe: Pipe, context: any = {}) {
+  return from(pipe.transform(null, context)).map(row => {
+    const key = Object.keys(row)[0];
+    return row[key];
+  });
+}
 
-class BasePipe implements Pipe {
+abstract class BasePipe implements Pipe {
   protected next: BasePipe[] = [];
   constructor() {
 
   }
   pipe(pipe: Pipe): Pipe {
     this.next.push(pipe as BasePipe);
-
     return this;
   }
 
-  iterate(context: any): Iterable<any> {
-    const all = [this, ...this.next]
-    const result = all.reduce((rows, pipe) => pipe.transform(rows, context), null as any);
+  transform(rows: Iterable<any>, context?: any): Iterable<any> {
+    const result = this.next.reduce((rows, pipe) => pipe.transform(rows, context), this.doTransform(rows, context));
     return result;
   }
- 
-  *transform(rows: Iterable<any>|null, context: any): Iterable<any> {
-    if (rows) {
-      yield* rows;
-    }
-  }
-  list(context: any): Iterable<any> {
-    return from(this.iterate(context)).map(row => {
-      const key = Object.keys(row)[0];
-      return row[key];
-    });
-  }
+
+  abstract doTransform(rows: Iterable<any>|null, context: any): Iterable<any>;
 }
 
 export class From extends BasePipe {
   constructor(public table: string | Pipe, public alias?: string) {
     super();
   }
-  *transform(rows: Iterable<any>|null, context: any): Iterable<any> {
+  *doTransform(rows: Iterable<any>|null, context: any): Iterable<any> {
     const self = this;
     const name = this.alias ?? (typeof this.table === 'string' ? this.table : 'def');
     function* iterate(): Iterable<any> {
@@ -55,14 +48,19 @@ export class From extends BasePipe {
           yield { [name] : row };
         }
       } else {
-        yield* self.table.iterate(context);
+        yield* self.table.transform(rows, context);
       }
     }
     if (rows) {
+      let has = false;
       for (const row of rows) {
+        has = true;
         for(const myRow of iterate()) {
           yield { ...row, ...myRow };
         }
+      }
+      if (!has) {
+        yield* iterate();
       }
     } else {
       yield* iterate();
@@ -78,13 +76,13 @@ export class From extends BasePipe {
     }
   }
 
-  iterate(context: any): Iterable<any> {
-    const all = [this, ...this.next]
+  transform(rows: any, context: any): Iterable<any> {
+    const all = [...this.next]
     const froms = all.filter(pipe => pipe instanceof From);
     const wheres  = all.filter(pipe => pipe instanceof Where);
     const selects = all.filter(pipe => pipe instanceof Select);
     const pipes = [...froms, ...wheres, ...selects];
-    const result = pipes.reduce((rows, pipe) => pipe.transform(rows, context), null as any);
+    const result = pipes.reduce((rows, pipe) => pipe.transform(rows, context), this.doTransform(rows, context));
     return result;
   }
 
@@ -132,7 +130,7 @@ export class Select extends BasePipe {
     super();
     this.columns = [...rest.filter(Boolean)] as any;
   }
-  *transform(rows: Iterable<any>|null, context: any): Iterable<any> {
+  *doTransform(rows: Iterable<any>|null, context: any): Iterable<any> {
     if (!rows) {
       rows = [1];
     }
@@ -150,6 +148,12 @@ export class Select extends BasePipe {
       }
       yield { def: result };
     }
+  }
+
+  transform(rows: Iterable<any>, context?: any): Iterable<any> {
+    if (!rows) rows = [1];
+    const result = this.next.reduce((rows, pipe) => pipe.transform(rows, context), this.doTransform(rows, context));
+    return result;
   }
 
   toString() {
@@ -180,7 +184,7 @@ export class Where extends BasePipe {
     super();
     this.conditions = [...conditions];
   }
-  *transform(rows: Iterable<any>, context: any): Iterable<any> {
+  *doTransform(rows: Iterable<any>, context: any): Iterable<any> {
     for (const row of rows) {
       if (this.evaluate(row, context)) {
         yield row;
@@ -239,7 +243,7 @@ export class In implements Condition {
   }
   match(row: any, context: any): boolean {
     const left = evalExpression(row, this.left, context);
-    const right = from(this.right.list(context)).map(row => row[Object.keys(row)[0]]);
+    const right = execute(this.right, context).map(x => (x as any)[Object.keys(x)[0]]);
     return from(right).includes(left);
   }
   toString() {
@@ -253,7 +257,7 @@ export class Union extends BasePipe {
     super();
     this.pipes = [...pipes] as any;
   }
-  *transform(rows: Iterable<any>, context: any): Iterable<any> {
+  *doTransform(rows: Iterable<any>, context: any): Iterable<any> {
     for(const pipe of this.pipes) {
       yield* pipe.transform(rows, context);
     }
