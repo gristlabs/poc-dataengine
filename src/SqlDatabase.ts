@@ -180,6 +180,7 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare("INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
   }
 
+  @measureTime
   public UpdateRecord(action: UpdateRecord) {
     const tableId = action[1];
     const rowId = action[2]!;

@@ -9,7 +9,7 @@ import {
   RemoveRecord,
   UpdateRecord
 } from './types';
-import {Dictionary, measureTime} from './utils';
+import {Dictionary, measureTime, ref} from './utils';
 import {from} from 'fromit';
 import {CellGraph} from './Engine';
 
@@ -86,40 +86,41 @@ export class FastEngine {
 
   @measureTime
   public recalculate() {
-    // First we will move all changed rows to the queue.
-    this.invalidate();
-    // First invalidate all the cells that are affected by the changes.
-    this.sortQueue();
 
     start: while (true) {
+      // First we will move all changed rows to the queue.
+      this.invalidate();
+      // First invalidate all the cells that are affected by the changes.
+      this.sortQueue();
       // Now get all cells that have indegree = 0;
       const nextCells = this.getNextCells();
       if (nextCells.length === 0) {
         break;
       }
-      const byColumn = from(nextCells).groupBy(x => x[1]).toArray();
+      const byColumn = from(nextCells).groupBy(x => ref(Column(...x))).toArray();
       for (const colGroup of byColumn) {
         // Now recalculate them together with all their dependencies.
+        let lastCell: Cell | null = null;
         for (const cell of colGroup) {
+          lastCell = cell;
           const result = this.recalculateCell(cell);
           if (result === 'retry') {
             this.sortQueue();
             continue start;
           }
-          this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ? AND rowId = ?', [cell[0], cell[1], cell[2]]);
         }
-        this.invalidate();
+        if (lastCell !== null) {
+          this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ?', [lastCell[0], lastCell[1]]);
+        }
+        break;
       }
 
-      // We recalculated all cells, now invalidate the listeners and repeat.
-      // First invalidate all the cells that are affected by the changes.
-      this.sortQueue();
     }
   }
 
   @measureTime
   private recalculateCell(formulaCell: Cell) {
-    const code = this.formulas.get(Column(...formulaCell));
+    const code = this.formulas.get(Column(...formulaCell))!;
     // Prepare the "engine" where we will evaluate the formula.
     // First is an evaluator.
     const result = this.evaluateFormula(code, formulaCell);

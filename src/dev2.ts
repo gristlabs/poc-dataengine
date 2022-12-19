@@ -1,10 +1,8 @@
-import {Engine, IEngine} from './Engine';
+import {IEngine} from './Engine';
 import {SqlDatabase} from './SqlDatabase';
 import path from "node:path"
-import fs from "node:fs"
 import os from "node:os"
 import {from} from 'fromit';
-import {InMemoryDatabase} from './Database';
 import {printStats} from './utils';
 import {FastEngine} from './FastEngine';
 
@@ -32,7 +30,7 @@ const engine = new FastEngine(db);
 taxSchema(engine);
 // Add 2 tax rates.
 engine.apply(['BulkAddRecord', 'Tax', [null, null], {Rate: [2, 3]}]);
-const count = 10000;
+const count = 10_000;
 console.log('count', count);
 // Add 100_000 orders with tax rate 2.
 engine.apply(['BulkAddRecord', 'Orders',
