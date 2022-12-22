@@ -155,6 +155,7 @@ function virtualEdge(edge: Edge) {
     new Constant(rightColumn, 'rColumn'),
     new ColumnAlias(`${rightAlias}.id`, 'rRow'),
     new ColumnAlias(`${rightAlias}.${rightColumn}`, 'value'),
+    new Constant(JSON.stringify(rel), 'relation'),
   );
 
   // and create a query.

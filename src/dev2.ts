@@ -1,15 +1,11 @@
 import {IEngine} from './Engine';
 import {SqlDatabase} from './SqlDatabase';
-import path from "node:path"
-import os from "node:os"
-import {from} from 'fromit';
 import {printStats} from './utils';
 import {FastEngine} from './FastEngine';
+import {from} from 'fromit';
 
 function taxSchema(engine: IEngine) {
   engine.apply([
-    ['AddTable', 'Tax'],
-    ['AddColumn', 'Tax', 'Rate'],
     ['AddTable', 'Orders'],
     ['AddColumn', 'Orders', 'Price'],
     ['AddColumn', 'Orders', 'Rate', 'Int', 'rec.Price + 1'],
@@ -17,20 +13,14 @@ function taxSchema(engine: IEngine) {
   ]);
 }
 
-function fileName(name: string = 'sample') {
-  // Generate random file name in /tmp using node path module
-  return path.join(os.tmpdir(), `${name}.db`);
-}
-
 // Measure time of this program.
 const start = Date.now();
 
-const db = new SqlDatabase();
+const db = new SqlDatabase("sample.db");
 const engine = new FastEngine(db);
 taxSchema(engine);
 // Add 2 tax rates.
-engine.apply(['BulkAddRecord', 'Tax', [null, null], {Rate: [2, 3]}]);
-const count = 10_000;
+const count = 2000;
 console.log('count', count);
 // Add 100_000 orders with tax rate 2.
 engine.apply(['BulkAddRecord', 'Orders',

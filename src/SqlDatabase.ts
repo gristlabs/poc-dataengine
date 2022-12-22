@@ -381,8 +381,46 @@ export class DbGraph implements Graph {
   }
   public updateGraph() {
     const query = virtualGraph(this.edges());
+    // Create dependency graph.
+    this.db.update(`DROP VIEW IF EXISTS vgraph`);
+    this.db.update(`CREATE VIEW vgraph AS ${query.toString() || EMPTY_GRAPH}`);
+
+    // Create next queue.
+    this.db.update(`DROP VIEW IF EXISTS next`);
+    this.db.update(`CREATE VIEW next AS
+      SELECT queue.tableId, queue.colId, queue.rowId
+      FROM queue AS queue
+      JOIN vgraph as r on r.lTable = queue.tableId AND r.lColumn = queue.colId AND queue.rowId = r.lRow
+      LEFT JOIN queue as dep on dep.tableId = r.rTable AND dep.colId = r.rColumn AND dep.rowId = r.rRow
+      LEFT JOIN (
+        SELECT queue.tableId, queue.colId, queue.rowId FROM queue
+        JOIN graph on graph.lTable = queue.tableId AND graph.lColumn = queue.colId and graph.type = 'o'
+        JOIN queue as dep on dep.tableId = graph.dTable AND dep.colId = graph.dColumn
+      ) o on o.tableId = queue.tableId AND o.colId = queue.colId AND o.rowId = queue.rowId
+      WHERE o.tableId IS NULL
+      GROUP by queue.tableId, queue.colId, queue.rowId
+      HAVING count(dep.tableId) = 0
+      ORDER BY queue.tableId, queue.colId, queue.rowId
+      LIMIT 100
+    `);
+
+    // Create deps view - all cells that we have.
     this.db.update(`DROP VIEW IF EXISTS deps`);
-    this.db.update(`CREATE VIEW deps AS ${query.toString() || EMPTY_GRAPH}`);
+    this.db.update(`CREATE VIEW deps AS
+      SELECT 
+      g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
+      FROM next n
+      join vgraph g on g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
+    `);
+
+    // Create resolved view - all cells that we resolved
+    this.db.update(`DROP VIEW IF EXISTS resolved`);
+    this.db.update(`CREATE VIEW resolved AS
+      SELECT distinct
+      g.*
+      FROM next n
+      join graph g on g.lTable = n.tableId AND g.lColumn = n.colId
+    `);
   }
 }
 

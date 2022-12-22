@@ -25,19 +25,9 @@ export class Scope {
   public lookups = new Dictionary<Column, Column>();
   public log: CellExp[] = [];
   public cell!: Cell;
-  public resolved = new OrderedSet<CellExp>();
-
-  public populate(data: ResolveResult) {
-    from(data.values).forEach(c => this.data.set(Cell(...c), c[3]));
-    from(data.cells).forEach(c => this.resolved.add(c));
-  }
-
-  public resolveData(cells: Iterable<CellWithData>) {
-    from(cells).forEach(c => this.data.set(Cell(...c), c[3]));
-  }
-
-  public resolveDeps(cells: Iterable<CellExp>) {
-    from(cells).forEach(c => this.resolved.add(c));
+  public resolved = new OrderedSet<[Column, CellExp]>();
+  public isResolved(exp: CellExp) {
+    return this.resolved.has([Column(...this.cell), exp]);
   }
 }
 
@@ -60,7 +50,7 @@ export class DynamicRec {
       get: (target, prop) => {
         // We have a dependency on this prop.
         const propDep = CellExp(this.tableId, prop.toString(), this.rowExp);
-        if (!this.scope.resolved.has(propDep)) {
+        if (!this.scope.isResolved(propDep)) {
           throw new Needs(propDep);
         }
         this.scope.log.push(CellExp(this.tableId, prop.toString(), this.rowExp));
@@ -112,9 +102,9 @@ function tableProxy(record: DynamicRec) {
           // Second one is a dependency on a cell that we found previously and stored in current row in current column.
           const depsByResolved = CellExp(lookedUpColumn[0], lookedUpColumn[1], CellExp(myTable, myColumn, record.rowExp));
           // If those dependency weren't resolved, throw the Needs exception.
-          if (!scope.resolved.has(depsByFilter)) {
+          if (!scope.isResolved(depsByFilter)) {
             throw new Needs(depsByFilter);
-          } else if (!scope.resolved.has(depsByResolved)) {
+          } else if (!scope.isResolved(depsByResolved)) {
             throw new Needs(depsByResolved);
           }
           // They were resolved. So now it is safe to find the row id using the filter (filter is passed by the

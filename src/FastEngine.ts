@@ -5,24 +5,21 @@ import {
   AddColumn,
   AddTable,
   Cell,
+  CellExp,
   Column,
   RemoveRecord,
   UpdateRecord
 } from './types';
-import {Dictionary, measureTime, ref} from './utils';
-import {from} from 'fromit';
+import {Dictionary, measureTime, OrderedSet, ref} from './utils';
 import {CellGraph} from './Engine';
 
-/**
- * Main component that is responsible for applying actions and resolving formulas. But it can
- * work with changes done offline.
- */
 export class FastEngine {
   private cellGraph: CellGraph;
   private formulas = new Dictionary<Column, string>();
   private refs = new Dictionary<Column, string>();
   private lookups = new Dictionary<Column, Column>();
   private log: Action[] = [];
+  private scope = new Scope();
 
   constructor(private db: SqlDatabase) {
     const sqlDb = this.db;
@@ -57,7 +54,6 @@ export class FastEngine {
       actionList = actions as Action[];
     }
     this.log = [];
-    // console.log("Applying...");
     for (const action of actionList) {
       const actionName = action[0];
       let rows: any = null;
@@ -86,35 +82,57 @@ export class FastEngine {
 
   @measureTime
   public recalculate() {
+    // First we will move all changed rows to the queue.
+    const cells = new OrderedSet<Cell>();
     start: while (true) {
-      // First we will move all changed rows to the queue.
       this.invalidate();
+      for (const cell of cells) {
+        this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
+      }
+      cells.clear();
       // First invalidate all the cells that are affected by the changes.
-      this.sortQueue();
+      // this.sortQueue();
       // Now get all cells that have indegree = 0;
       const nextCells = this.getNextCells();
       if (nextCells.length === 0) {
         break;
       }
-      const byColumn = from(nextCells).groupBy(x => ref(Column(...x))).toArray();
-      for (const colGroup of byColumn) {
-        // Now recalculate them together with all their dependencies.
-        let lastCell: Cell | null = null;
-        for (const cell of colGroup) {
-          lastCell = cell;
-          const result = this.recalculateCell(cell);
-          if (result === 'retry') {
-            this.sortQueue();
-            continue start;
-          }
-        }
-        if (lastCell !== null) {
-          this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ?', [lastCell[0], lastCell[1]]);
-        }
-        break;
-      }
+      // Next the scope (with all the dependencies).
+      this.scope = this.fillScope();
 
+      // Now recalculate them together with all their dependencies.
+      for (const cell of nextCells) {
+        const result = this.recalculateCell(cell);
+        if (result === 'retry') {
+          // this.sortQueue();
+          continue start;
+        }
+        cells.add(cell);
+      }
     }
+    for (const cell of cells) {
+      this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
+    }
+  }
+
+  private fillScope() {
+    this.scope = new Scope();
+    const deps = this.db.query(`select * from deps`);
+    const resolved = this.db.query(`select * from resolved`);
+
+    for (const row of deps) {
+      const dependency: Cell = [row.tableId, row.colId, row.rowId];
+      const value = row.value;
+      this.scope.data.set(dependency, value);
+    }
+    for (const row of resolved) {
+      const listenerColumn = Column(row.lTable, row.lColumn);
+      const dependencyColumn = Column(row.dTable, row.dColumn);
+      const relation = JSON.parse(row.relation);
+      this.scope.resolved.add([listenerColumn, CellExp(...dependencyColumn, relation)]);
+    }
+
+    return this.scope;
   }
 
   @measureTime
@@ -145,8 +163,8 @@ export class FastEngine {
   private invalidate() {
     this.db.update(`
       INSERT OR IGNORE INTO queue (tableId, colId, rowId)
-      SELECT distinct lTable, lColumn, lRow from deps
-      join changes on deps.rTable = changes.tableId and deps.rColumn = changes.colId and deps.rRow = changes.rowId
+      SELECT distinct lTable, lColumn, lRow from vgraph
+      join changes on vgraph.rTable = changes.tableId and vgraph.rColumn = changes.colId and vgraph.rRow = changes.rowId
     `);
     // Clear changes.
     this.db.clear();
@@ -154,8 +172,9 @@ export class FastEngine {
 
   @measureTime
   private getNextCells() {
-    return this.db.query(`select tableId, colId, rowId from queue where indegree = 0`)
+    const result = this.db.query(`select tableId, colId, rowId from next`)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);
+    return result;
   }
 
   @measureTime
@@ -171,7 +190,7 @@ export class FastEngine {
         q.rowId,
         count(*) - 1 as counter
       from queue q
-      join deps listener
+      join vgraph listener
         on q.tableId = listener.lTable
         and q.colId = listener.lColumn
         and q.rowId = listener.lRow
@@ -189,15 +208,13 @@ export class FastEngine {
   @measureTime
   private evaluateFormula(code: string, formulaCell: Cell) {
     const formulaC = new Formula(code);
-    // Next the scope (with all the dependencies).
-    const scope = new Scope();
+    const scope = this.scope;
+
     scope.cell = formulaCell;
     // Copy schema (TODO: it should just read from the database).
     scope.refs = this.refs;
     scope.lookups = this.lookups;
-    // Fill up all dependencies and mark relations as resolved. We hope that there are no
-    // more dependencies. // TODO: clear dependencies.
-    scope.populate(this.cellGraph.resolve(formulaCell));
+
     // Create a row representation (the rec in the formula).
     const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
     // Evaluate the formula, result is either a value or an information that we need to
@@ -248,6 +265,8 @@ export class FastEngine {
     if (formula) {
       this.cellGraph.addTriggerDep([tableId, columnId], [tableId, 'id'], 'n');
     }
+
+    this.cellGraph.updateGraph();
   }
 }
 

@@ -30,35 +30,9 @@ test("simple expression works", () => {
 
   expect(query.toString()).toBe(trims`
   
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'A' AS rColumn,
-  T1.id AS rRow,
-  T1.A AS value
-FROM
-  T AS T0,
-  T AS T1
-WHERE
-  T1.id = T0.id
-UNION
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'B' AS rColumn,
-  T1.id AS rRow,
-  T1.B AS value
-FROM
-  T AS T0,
-  T AS T1,
-  T AS T2
-WHERE
-  T1.id = T2.A
-  AND T2.id = T0.id
+  
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation
+   FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.A AND T2.id = T0.id
 
   `);
 
@@ -75,25 +49,23 @@ WHERE
   db.apply(['AddRecord', 'T', null, {A: 1, B: 2}]);
 
   // Lets see if it works.
-  const deps = db.query(`SELECT * FROM deps`);
-  expect(deps).toEqual([{
-    lColumn: 'S',
-    lRow: 1,
-    lTable: 'T',
-    rColumn: 'A',
-    rRow: 1,
-    rTable: 'T',
-    value: 1
-  },
-  {
-    lColumn: 'S',
-    lRow: 1,
-    lTable: 'T',
-    rColumn: 'B',
-    rRow: 1,
-    rTable: 'T',
-    value: 2
-  }]);
+  const deps = db.query(`SELECT * FROM vgraph`);
+  expect(deps).toEqual([ { lColumn: 'S',
+  lRow: 1,
+  lTable: 'T',
+  rColumn: 'A',
+  rRow: 1,
+  rTable: 'T',
+  relation: '"n"',
+  value: 1 },
+{ lColumn: 'S',
+  lRow: 1,
+  lTable: 'T',
+  rColumn: 'B',
+  rRow: 1,
+  rTable: 'T',
+  relation: '["T","A","n"]',
+  value: 2 } ]);
 
   db.close();
 });
@@ -111,35 +83,10 @@ test("simple filter expression works", () => {
   const query = virtualGraph(graph.edges());
 
   expect(query.toString()).toBe(trims`
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'A' AS rColumn,
-  T1.id AS rRow,
-  T1.A AS value
-FROM
-  T AS T0,
-  T AS T1
-WHERE
-  T1.id = T0.id
-UNION
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'B' AS rColumn,
-  T1.id AS rRow,
-  T1.B AS value
-FROM
-  T AS T0,
-  T AS T1,
-  T AS T2
-WHERE
-  T1.id = T2.id
-  AND T2.A = T0.id
+
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n","f"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.id AND T2.A = T0.id
+
+
   `);
 
   db.close();
@@ -161,53 +108,7 @@ test("more complex queries", () => {
 
   expect(query.toString()).toBe(trims`
 
-  SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'A' AS rColumn,
-  T1.id AS rRow,
-  T1.A AS value
-FROM
-  T AS T0,
-  T AS T1
-WHERE
-  T1.id = T0.id
-UNION
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'B' AS rColumn,
-  T1.id AS rRow,
-  T1.B AS value
-FROM
-  T AS T0,
-  T AS T1,
-  T AS T2
-WHERE
-  T1.id = T2.A
-  AND T2.id = T0.id
-UNION
-SELECT
-  'T' AS lTable,
-  'S' AS lColumn,
-  T0.id AS lRow,
-  'T' AS rTable,
-  'C' AS rColumn,
-  T1.id AS rRow,
-  T1.C AS value
-FROM
-  T AS T0,
-  T AS T1,
-  T AS T2,
-  T AS T3
-WHERE
-  T1.id = T2.B
-  AND T2.id = T3.A
-  AND T3.id = T0.id
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.A AND T2.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'C' AS rColumn, T1.id AS rRow, T1.C AS value, '["T","B",["T","A","n"]]' AS relation FROM T AS T0, T AS T1, T AS T2, T AS T3 WHERE T1.id = T2.B AND T2.id = T3.A AND T3.id = T0.id
 
   `);
 
