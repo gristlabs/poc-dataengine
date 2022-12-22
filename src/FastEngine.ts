@@ -86,7 +86,6 @@ export class FastEngine {
 
   @measureTime
   public recalculate() {
-
     start: while (true) {
       // First we will move all changed rows to the queue.
       this.invalidate();

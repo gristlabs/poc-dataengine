@@ -36,7 +36,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'A' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.A AS value
 FROM
   T AS T0,
   T AS T1
@@ -49,7 +50,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'B' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.B AS value
 FROM
   T AS T0,
   T AS T1,
@@ -80,7 +82,8 @@ WHERE
     lTable: 'T',
     rColumn: 'A',
     rRow: 1,
-    rTable: 'T'
+    rTable: 'T',
+    value: 1
   },
   {
     lColumn: 'S',
@@ -88,7 +91,8 @@ WHERE
     lTable: 'T',
     rColumn: 'B',
     rRow: 1,
-    rTable: 'T'
+    rTable: 'T',
+    value: 2
   }]);
 
   db.close();
@@ -113,7 +117,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'A' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.A AS value
 FROM
   T AS T0,
   T AS T1
@@ -126,7 +131,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'B' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.B AS value
 FROM
   T AS T0,
   T AS T1,
@@ -161,7 +167,8 @@ test("more complex queries", () => {
   T0.id AS lRow,
   'T' AS rTable,
   'A' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.A AS value
 FROM
   T AS T0,
   T AS T1
@@ -174,7 +181,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'B' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.B AS value
 FROM
   T AS T0,
   T AS T1,
@@ -189,7 +197,8 @@ SELECT
   T0.id AS lRow,
   'T' AS rTable,
   'C' AS rColumn,
-  T1.id AS rRow
+  T1.id AS rRow,
+  T1.C AS value
 FROM
   T AS T0,
   T AS T1,
