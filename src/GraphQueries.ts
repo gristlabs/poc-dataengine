@@ -80,15 +80,15 @@ export function convert(exp: Expression): Pipe {
 }
 
 
-export function virtualGraph(edges: Edge[]) {
-  return new Union(...edges.filter(e => e.relation !== '*').map(virtualEdge));
+export function triggerGraph(edges: Edge[]) {
+  return new Union(...edges.filter(e => e.relation !== '*').map(triggerEdge));
 }
 
 export function orderGraph(edges: Edge[]) {
   return new Union(...edges.map(orderEdge));
 }
 
-function virtualEdge(edge: Edge) {
+function triggerEdge(edge: Edge) {
   const left = edge.listener;
   const right = edge.column;
   const rel = edge.relation;
@@ -176,7 +176,8 @@ function orderEdge(edge: Edge) {
   const rightTable = right[0];
   const rightColumn = right[1];
 
-  // Order only relation.
+  // Order only relation. Just return a cartesian product of things that
+  // depends on each other in the recalc table.
   if (edge.relation === '*') {
     const from = From.merge(new From('queue', 'lQueue'), new From('queue', 'rQueue'));
     const select = new Select(
@@ -247,7 +248,9 @@ function orderEdge(edge: Edge) {
   }
 
   // Now lets create a query.
-  // First we need to merge wheres.
+  // First we need to merge froms.
+  const from = From.merge(...froms, new From('queue', 'lQueue'), new From('queue', 'rQueue'));
+  // Then we need to merge wheres.
   const where = Where.merge(...wheres, new Where(
     new Equals(new Constant(`${leftColumn}`), `lQueue.colId`),
     new Equals(new Constant(`${leftTable}`), `lQueue.tableId`),
@@ -257,8 +260,6 @@ function orderEdge(edge: Edge) {
     new Equals(new Constant(`${rightTable}`), `rQueue.tableId`),
     new Equals(`${rightAlias}.id`, `rQueue.rowId`),
   ));
-  // Now we need to merge froms.
-  const from = From.merge(...froms, new From('queue', 'lQueue'), new From('queue', 'rQueue'));
   // Now lets generate Select.
   const select = new Select(
     new Constant(leftTable, 'lTable'),
@@ -268,8 +269,7 @@ function orderEdge(edge: Edge) {
     new Constant(rightColumn, 'rColumn'),
     new ColumnAlias(`${rightAlias}.id`, 'rRow'),
   );
-
-  // and create a query.
+  // And create a query.
   const query = from.pipe(where).pipe(select);
   return query;
 }
