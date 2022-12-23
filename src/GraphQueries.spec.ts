@@ -1,5 +1,5 @@
 import {Edge} from './Graph';
-import {virtualGraph} from './GraphQueries';
+import {triggerGraph} from './GraphQueries';
 import {ColumnAlias, Constant, Equals, From, Select, Union, Where} from './Queries';
 import {DbGraph, SqlDatabase} from './SqlDatabase';
 import {CellExp, CellFilter, Expression, isCellExp, isFilterExp} from './types';
@@ -26,7 +26,7 @@ test("simple expression works", () => {
   graph.addTriggerDep(['T', 'S'], ['T', 'B'], CellExp('T', 'A', 'n'));
 
   // Lets test the query.
-  const query = virtualGraph(graph.edges());
+  const query = triggerGraph(graph.edges());
 
   expect(query.toString()).toBe(trims`
   
@@ -49,7 +49,7 @@ test("simple expression works", () => {
   db.apply(['AddRecord', 'T', null, {A: 1, B: 2}]);
 
   // Lets see if it works.
-  const deps = db.query(`SELECT * FROM vgraph`);
+  const deps = db.query(`SELECT * FROM tgraph`);
   expect(deps).toEqual([ { lColumn: 'S',
   lRow: 1,
   lTable: 'T',
@@ -80,7 +80,7 @@ test("simple filter expression works", () => {
   graph.addTriggerDep(['T', 'S'], ['T', 'B'], CellFilter('T', 'A', 'n'));
 
   // Lets test the query.
-  const query = virtualGraph(graph.edges());
+  const query = triggerGraph(graph.edges());
 
   expect(query.toString()).toBe(trims`
 
@@ -104,7 +104,7 @@ test("more complex queries", () => {
   graph.addTriggerDep(['T', 'S'], ['T', 'C'], CellExp('T', 'B', CellExp('T', 'A', 'n')));
 
   // Lets test the query.
-  const query = virtualGraph(graph.edges());
+  const query = triggerGraph(graph.edges());
 
   expect(query.toString()).toBe(trims`
 

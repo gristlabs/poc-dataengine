@@ -179,21 +179,21 @@ function orderEdge(edge: Edge) {
   // Order only relation. Just return a cartesian product of things that
   // depends on each other in the recalc table.
   if (edge.relation === '*') {
-    const from = From.merge(new From('queue', 'lQueue'), new From('queue', 'rQueue'));
+    const from = From.merge(new From('recalc', 'leftRecalc'), new From('recalc', 'rightRecalc'));
     const select = new Select(
       new Constant(leftTable, 'lTable'),
       new Constant(leftColumn, 'lColumn'),
-      new ColumnAlias(`lQueue.rowId`, 'lRow'),
+      new ColumnAlias(`leftRecalc.rowId`, 'lRow'),
       new Constant(rightTable, 'rTable'),
       new Constant(rightColumn, 'rColumn'),
-      new ColumnAlias(`rQueue.rowId`, 'rRow'),
+      new ColumnAlias(`rightRecalc.rowId`, 'rRow'),
     );
     const where = Where.merge(new Where(
-      new Equals(new Constant(`${leftColumn}`), `lQueue.colId`),
-      new Equals(new Constant(`${leftTable}`), `lQueue.tableId`),
+      new Equals(new Constant(`${leftColumn}`), `leftRecalc.colId`),
+      new Equals(new Constant(`${leftTable}`), `leftRecalc.tableId`),
       // And right.
-      new Equals(new Constant(`${rightColumn}`), `rQueue.colId`),
-      new Equals(new Constant(`${rightTable}`), `rQueue.tableId`),
+      new Equals(new Constant(`${rightColumn}`), `rightRecalc.colId`),
+      new Equals(new Constant(`${rightTable}`), `rightRecalc.tableId`),
     ));
     const query = from.pipe(where).pipe(select);
     return query;
@@ -249,16 +249,16 @@ function orderEdge(edge: Edge) {
 
   // Now lets create a query.
   // First we need to merge froms.
-  const from = From.merge(...froms, new From('queue', 'lQueue'), new From('queue', 'rQueue'));
+  const from = From.merge(...froms, new From('recalc', 'leftRecalc'), new From('recalc', 'rightRecalc'));
   // Then we need to merge wheres.
   const where = Where.merge(...wheres, new Where(
-    new Equals(new Constant(`${leftColumn}`), `lQueue.colId`),
-    new Equals(new Constant(`${leftTable}`), `lQueue.tableId`),
-    new Equals(`${leftAlias}.id`, `lQueue.rowId`),
+    new Equals(new Constant(`${leftColumn}`), `leftRecalc.colId`),
+    new Equals(new Constant(`${leftTable}`), `leftRecalc.tableId`),
+    new Equals(`${leftAlias}.id`, `leftRecalc.rowId`),
     // And right.
-    new Equals(new Constant(`${rightColumn}`), `rQueue.colId`),
-    new Equals(new Constant(`${rightTable}`), `rQueue.tableId`),
-    new Equals(`${rightAlias}.id`, `rQueue.rowId`),
+    new Equals(new Constant(`${rightColumn}`), `rightRecalc.colId`),
+    new Equals(new Constant(`${rightTable}`), `rightRecalc.tableId`),
+    new Equals(`${rightAlias}.id`, `rightRecalc.rowId`),
   ));
   // Now lets generate Select.
   const select = new Select(

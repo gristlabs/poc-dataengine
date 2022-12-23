@@ -85,14 +85,12 @@ export class Engine {
 
   @measureTime
   public recalculate() {
-    // First we will move all changed rows to the queue.
+    // Buffer changes in the recalc table.
     const cells = new OrderedSet<Cell>();
     start: while (true) {
       // First invalidate all the cells that are affected by the changes.
       this.invalidate();
-      for (const cell of cells) {
-        this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
-      }
+      this.removeFromRecalc(cells);
       cells.clear();
       // Now get all cells that have indegree = 0;
       const nextCells = this.getNextCells();
@@ -113,15 +111,20 @@ export class Engine {
         cells.add(cell);
       }
     }
+  }
+
+  private removeFromRecalc(cells: OrderedSet<Cell>) {
     for (const cell of cells) {
-      this.db.update('DELETE FROM queue WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
+      this.db.update('DELETE FROM recalc WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
     }
   }
 
   private fillScope() {
+    // Create a new scope.
     this.scope = new Scope();
-    const deps = this.db.query(`select * from deps`);
-    const resolved = this.db.query(`select * from resolved`);
+    // Load all cells that are needed for formulas that are ready to be calculated.
+    const deps = this.db.query(`SELECT * FROM deps`);
+    const resolved = this.graph.edges();
 
     for (const row of deps) {
       const dependency: Cell = [row.tableId, row.colId, row.rowId];
@@ -129,9 +132,9 @@ export class Engine {
       this.scope.data.set(dependency, value);
     }
     for (const row of resolved) {
-      const listenerColumn = Column(row.lTable, row.lColumn);
-      const dependencyColumn = Column(row.rTable, row.rColumn);
-      const relation = JSON.parse(row.relation);
+      const listenerColumn = row.listener;
+      const dependencyColumn = row.column;
+      const relation = row.relation;
       this.scope.resolved.add([listenerColumn, CellExp(...dependencyColumn, relation)]);
     }
 
@@ -161,9 +164,13 @@ export class Engine {
   @measureTime
   public invalidate() {
     this.db.update(`
-      INSERT OR IGNORE INTO queue (tableId, colId, rowId)
-      SELECT distinct lTable, lColumn, lRow from vgraph
-      join changes on vgraph.rTable = changes.tableId and vgraph.rColumn = changes.colId and vgraph.rRow = changes.rowId
+      -- Insert all listeners of the changed cells to the recalc (if they are not already there).
+      INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+      SELECT lTable, lColumn, lRow from tgraph
+      JOIN changes ON
+        tgraph.rTable = changes.tableId AND
+        tgraph.rColumn = changes.colId AND
+        tgraph.rRow = changes.rowId
     `);
     // Clear changes.
     this.db.clear();

@@ -3,6 +3,10 @@ import {printStats} from './utils';
 import {Engine} from './Engine';
 import {from} from 'fromit';
 
+/**
+ * Test file.
+ */
+
 function taxSchema(engine: Engine) {
   engine.apply([
     ['AddTable', 'Orders'],
@@ -15,26 +19,25 @@ function taxSchema(engine: Engine) {
 // Measure time of this program.
 const start = Date.now();
 
-const db = new SqlDatabase("sample.db");
+const db = new SqlDatabase("sample.db", "a");
 const engine = new Engine(db);
-taxSchema(engine);
-// Add 2 tax rates.
-const count = 100;
-console.log('count', count);
-// Add 100_000 orders with tax rate 2.
-engine.apply(['BulkAddRecord', 'Orders',
-  from(count).map(() => null).toArray(),
-  {
-    Price: from(count).map(() => 2).toArray(),
-    Rate: from(count).map(() => 1).toArray()
-  }]);
-engine.rawActions(['BulkAddRecord', 'Orders',
-  from(count).map(() => null).toArray(),
-  {
-    Price: from(count).map(() => 2).toArray(),
-    Rate: from(count).map(() => 1).toArray()
-  }]);
-engine.invalidate();
+// taxSchema(engine);
+const count = 1_000_000;
+// console.log('count', count);
+// engine.rawActions(['BulkAddRecord', 'Orders',
+//   from(count).map(() => null).toArray(),
+//   {
+//     Price: from(count).map(() => 2).toArray(),
+//     Rate: from(count).map(() => 1).toArray()
+//   }]);
+
+db.tran(() => {
+  for (const index of from(1000).map(x => x + 1)) {
+    console.log(index);
+    engine.rawActions(['UpdateRecord', 'Orders', index, {
+      Price: 2,
+      Rate: 1
+    }]);
+  }
+});
 db.close();
-console.log(`Time: ${Date.now() - start}ms`);
-printStats();

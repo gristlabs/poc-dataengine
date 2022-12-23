@@ -6,7 +6,7 @@ import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {orderGraph, virtualGraph as triggerGraph} from './GraphQueries';
+import {orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -34,7 +34,7 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, tableId TEXT, colId TEXT, rowId INTEGER)").run();
-    this._sql.prepare(`CREATE TABLE IF NOT EXISTS queue (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
+    this._sql.prepare(`CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
       PRIMARY KEY(tableId, colId, rowId)
       )`).run();
 
@@ -42,6 +42,12 @@ export class SqlDatabase implements IDatabase {
 
   public addTable(tableId: string): void {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS " + tableId + " (id INTEGER)").run();
+    this._sql.prepare(`
+    CREATE INDEX IF NOT EXISTS "${tableId}_idx" ON "${tableId}" (
+      "id"
+    )
+    `).run();
+
     this._sql.prepare("INSERT INTO _grist_Tables (tableId) VALUES (?)").run(tableId);
   }
 
@@ -202,19 +208,21 @@ export class SqlDatabase implements IDatabase {
     const tableId = action[1];
     const rows = action[2]!;
     const values = action[3];
-    const prevs = from(this._sql.prepare("SELECT * FROM " + tableId + " WHERE id IN (?)").all(rows)).lookup(x => x.id as number);
-    const colNames = Object.keys(values);
-    const sql = "UPDATE " + tableId + " SET " + colNames.map(colName => colName + " = ?").join(", ") + " WHERE id = ?";
-    const up = this._sql.prepare(sql);
-    for(const [i, row] of rows.entries()) {
-      up.run(...colNames.map(colName => values[colName][i]), rows);
-      const prev = prevs.get(row)![0];
-      for (const colName of colNames) {
-        if (prev[colName] !== values[colName][i]) {
-          this.makeChange([tableId, colName, row]);
+    this._sql.transaction(() => {
+      const previousList = from(this._sql.prepare("SELECT * FROM " + tableId + " WHERE id IN (?)").all(rows)).lookup(x => x.id as number);
+      const colNames = Object.keys(values);
+      const sql = "UPDATE " + tableId + " SET " + colNames.map(colName => colName + " = ?").join(", ") + " WHERE id = ?";
+      const statement = this._sql.prepare(sql);
+      for (const [i, row] of rows.entries()) {
+        statement.run(...colNames.map(colName => values[colName][i]), row);
+        const prev = previousList.get(row)![0];
+        for (const colName of colNames) {
+          if (prev[colName] !== values[colName][i]) {
+            this.makeChange([tableId, colName, row]);
+          }
         }
       }
-    }
+    })();
     return rows;
   }
 
@@ -231,7 +239,7 @@ function mapType(type?: string | undefined) {
     case 'string':
     case 'Text':
       return 'TEXT';
-    default:
+    default: // For simplicity, we'll just assume everything else is an integer.
       return 'INTEGER';
   }
 }
@@ -344,36 +352,31 @@ export class DbGraph implements Graph {
       , PRIMARY KEY(lTable, lColumn, rTable, rColumn, relation, type))`;
     db.update(query);
 
+    // Create empty graphs, first a trigger graph.
+    this.db.update(`CREATE VIEW IF NOT EXISTS  tgraph AS ${EMPTY_GRAPH}`);
+    // Then an order graph (graph only for ordering dependencies in the recalc table)
+    this.db.update(`CREATE VIEW IF NOT EXISTS ograph AS ${EMPTY_GRAPH}`);
 
-    // db.update(`
+    // Now create couple of views used by the algorithm.
 
-    // CREATE INDEX IF NOT EXISTS "left" ON "graph" (
-    //   "lTable",
-    //   "lColumn",
-    //   "type"
-    // )
+    // First next formula recalc. This is a recalc that contains all cells that have no dependencies.
+    this.db.update(`DROP VIEW IF EXISTS next`);
+    this.db.update(`CREATE VIEW next AS
+      SELECT recalc.tableId, recalc.colId, recalc.rowId
+      FROM recalc AS recalc
+      LEFT JOIN ograph as r on r.lTable = recalc.tableId AND r.lColumn = recalc.colId AND recalc.rowId = r.lRow
+      WHERE r.lTable IS NULL
+      ORDER BY recalc.tableId, recalc.colId, recalc.rowId
+      LIMIT 2000
+    `);
 
-    // `)
-
-    // db.update(`
-
-    // CREATE INDEX  IF NOT EXISTS  "right" ON "graph" (
-    //   "rTable",
-    //   "rColumn",
-    //   "type"
-    // )
-
-    // `)
-
-    // db.update(`
-
-    // CREATE UNIQUE INDEX IF NOT EXISTS  "test" ON "queue" (
-    //   "tableId",
-    //   "colId",
-    //   "rowId"
-    // )
-
-    // `)
+    // Next a view that returns all cells that are needed for the next formula recalc.
+    this.db.update(`DROP VIEW IF EXISTS deps`);
+    this.db.update(`CREATE VIEW deps AS
+      SELECT g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
+      FROM next n
+      JOIN tgraph g ON g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
+    `);
   }
   @cached
   edges(): Edge[] {
@@ -386,26 +389,6 @@ export class DbGraph implements Graph {
         type: row.type,
       };
     });
-  }
-  @cached
-  triggerListeners(data: Column): OutEdge[] {
-    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE rTable = ? AND rColumn = ? AND type = 't'`;
-    return this.db.query(query, ...data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
-  }
-  @cached
-  orderOnlyListeners(data: Column): Column[] {
-    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE rTable = ? AND rColumn = ? AND type = 'o'`;
-    return this.db.query(query, ...data).map((row) => [row.lTable, row.lColumn]);
-  }
-  @cached
-  dependencies(listener: Column): OutEdge[] {
-    const query = `SELECT DISTINCT rTable, rColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
-    return this.db.query(query, ...listener).map((row) => ({column: [row.rTable, row.rColumn], relation: JSON.parse(row.relation)}));
-  }
-  @cached
-  orderDependencies(listener: Column): Column[] {
-    const query = `SELECT DISTINCT rTable, rColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 'o'`;
-    return this.db.query(query, ...listener).map((row) => [row.rTable, row.rColumn]);
   }
   @measureTime
   addTriggerDep(listener: Column, data: Column, relation?: any): void {
@@ -428,7 +411,6 @@ export class DbGraph implements Graph {
     this.clearCache();
     this.updateGraph();
   }
-
   private clearCache() {
     for (const key in (this as any)) {
       if (key.endsWith('_cache')) {
@@ -439,44 +421,15 @@ export class DbGraph implements Graph {
   public updateGraph() {
     const edges = this.edges();
     let query = triggerGraph(edges);
-    // Create dependency graph.
-    this.db.update(`DROP VIEW IF EXISTS vgraph`);
-    this.db.update(`CREATE VIEW vgraph AS ${query.toString() || EMPTY_GRAPH}`);
-
-    query = orderGraph(edges);
-    // Create order graph.
-    this.db.update(`DROP VIEW IF EXISTS ograph`);
-    this.db.update(`CREATE VIEW ograph AS ${query.toString() || EMPTY_GRAPH}`);
-
-    // Create next queue.
-    this.db.update(`DROP VIEW IF EXISTS next`);
-    this.db.update(`CREATE VIEW next AS
-      -- Select all listeners that have no dependencies in queue
-      SELECT queue.tableId, queue.colId, queue.rowId
-      FROM queue AS queue
-      LEFT JOIN ograph as r on r.lTable = queue.tableId AND r.lColumn = queue.colId AND queue.rowId = r.lRow
-      WHERE r.lTable IS NULL
-      ORDER BY queue.tableId, queue.colId, queue.rowId
-      LIMIT 2000
-    `);
-
-    // Create deps view - all cells that we have.
-    this.db.update(`DROP VIEW IF EXISTS deps`);
-    this.db.update(`CREATE VIEW deps AS
-      SELECT 
-      g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
-      FROM next n
-      join vgraph g on g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
-    `);
-
-    // Create resolved view - all cells that we resolved
-    this.db.update(`DROP VIEW IF EXISTS resolved`);
-    this.db.update(`CREATE VIEW resolved AS
-      SELECT distinct
-      g.*
-      FROM next n
-      join graph g on g.lTable = n.tableId AND g.lColumn = n.colId
-    `);
+    this.db.tran(() => {
+      // Create dependency graph.
+      this.db.update(`DROP VIEW IF EXISTS tgraph`);
+      this.db.update(`CREATE VIEW tgraph AS ${query.toString() || EMPTY_GRAPH}`);
+      query = orderGraph(edges);
+      // Create order graph.
+      this.db.update(`DROP VIEW IF EXISTS ograph`);
+      this.db.update(`CREATE VIEW ograph AS ${query.toString() || EMPTY_GRAPH}`);
+    });
   }
 }
 

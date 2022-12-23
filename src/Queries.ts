@@ -1,5 +1,9 @@
 import {from} from 'fromit';
 
+/**
+ * Helpers to build SQL queries.
+ */
+
 export interface Pipe {
   pipe(pipe: Pipe): Pipe;
   transform(rows: Iterable<any>|null, context?: any): Iterable<any>;
