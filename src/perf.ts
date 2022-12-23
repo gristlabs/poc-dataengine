@@ -15,7 +15,7 @@ function taxSchema(engine: Engine) {
 // Measure time of this program.
 const start = Date.now();
 
-const db = new SqlDatabase("sample.db");
+const db = new SqlDatabase();
 const engine = new Engine(db);
 taxSchema(engine);
 const count = 10_000;

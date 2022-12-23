@@ -85,29 +85,35 @@ export class Engine {
 
   @measureTime
   public recalculate() {
-    // Buffer changes in the recalc table.
+    // Buffer recalculated cells. We will remove them from the recalc table at the end of a batch.
     const cells = new OrderedSet<Cell>();
     start: while (true) {
       // First invalidate all the cells that are affected by the changes.
       this.invalidate();
+      // If we have some cells that were recalculated in the previous batch, remove them from the recalc table.
       this.removeFromRecalc(cells);
       cells.clear();
-      // Now get all cells that have indegree = 0;
+      // Now get all cells that don't have dependencies in recalc table.
       const nextCells = this.getNextCells();
       if (nextCells.length === 0) {
         break;
       }
-      // Next the scope (with all the dependencies).
+      // Next the scope (with all the dependencies) for all cells read. This method checks internally
+      // what cells were read.
       this.scope = this.fillScope();
 
       // Now recalculate them together with all their dependencies.
       for (const cell of nextCells) {
         const result = this.recalculateCell(cell);
+        // If we have a new dependency, restart the batch as the graph was changed.
         if (result === 'retry') {
           continue start;
         }
+        // We don't have dependencies, so we can update the cell. We don't need to invalidate
+        // its listener just yet.
         this.db.apply(result as UpdateRecord);
         this.log.push(result);
+        // We also don't need to remove this cell from the recalc table just yet.
         cells.add(cell);
       }
     }
@@ -124,8 +130,8 @@ export class Engine {
     this.scope = new Scope();
     // Load all cells that are needed for formulas that are ready to be calculated.
     const deps = this.db.query(`SELECT * FROM deps`);
+    // Load all the edges we know about and inform the scope that we have loaded data for them.
     const resolved = this.graph.edges();
-
     for (const row of deps) {
       const dependency: Cell = [row.tableId, row.colId, row.rowId];
       const value = row.value;
@@ -137,7 +143,6 @@ export class Engine {
       const relation = row.relation;
       this.scope.resolved.add([listenerColumn, CellExp(...dependencyColumn, relation)]);
     }
-
     return this.scope;
   }
 
@@ -153,7 +158,7 @@ export class Engine {
       const relation = result.cell[2];
       // Update the graph.
       this.graph.addTriggerDep(listener, dependency, relation);
-      // And mark this cell as not resolved.
+      // Inform engine that graph has changed.
       return 'retry';
     } else {
       const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], {[formulaCell[1]]: result}];
@@ -187,12 +192,10 @@ export class Engine {
   private evaluateFormula(code: string, formulaCell: Cell) {
     const formulaC = new Formula(code);
     const scope = this.scope;
-
     scope.cell = formulaCell;
     // Copy schema (TODO: it should just read from the database).
     scope.refs = this.refs;
     scope.lookups = this.lookups;
-
     // Create a row representation (the rec in the formula).
     const rec = new DynamicRow(scope, formulaCell[0], formulaCell[2]);
     // Evaluate the formula, result is either a value or an information that we need to
@@ -247,4 +250,3 @@ export class Engine {
     this.graph.updateGraph();
   }
 }
-
