@@ -84,6 +84,10 @@ export function virtualGraph(edges: Edge[]) {
   return new Union(...edges.filter(e => e.relation !== '*').map(virtualEdge));
 }
 
+export function orderGraph(edges: Edge[]) {
+  return new Union(...edges.map(orderEdge));
+}
+
 function virtualEdge(edge: Edge) {
   const left = edge.listener;
   const right = edge.column;
@@ -156,6 +160,113 @@ function virtualEdge(edge: Edge) {
     new ColumnAlias(`${rightAlias}.id`, 'rRow'),
     new ColumnAlias(`${rightAlias}.${rightColumn}`, 'value'),
     new Constant(JSON.stringify(rel), 'relation'),
+  );
+
+  // and create a query.
+  const query = from.pipe(where).pipe(select);
+  return query;
+}
+
+function orderEdge(edge: Edge) {
+  const left = edge.listener;
+  const right = edge.column;
+  const rel = edge.relation;
+  const leftTable = left[0];
+  const leftColumn = left[1];
+  const rightTable = right[0];
+  const rightColumn = right[1];
+
+  // Order only relation.
+  if (edge.relation === '*') {
+    const from = From.merge(new From('queue', 'lQueue'), new From('queue', 'rQueue'));
+    const select = new Select(
+      new Constant(leftTable, 'lTable'),
+      new Constant(leftColumn, 'lColumn'),
+      new ColumnAlias(`lQueue.rowId`, 'lRow'),
+      new Constant(rightTable, 'rTable'),
+      new Constant(rightColumn, 'rColumn'),
+      new ColumnAlias(`rQueue.rowId`, 'rRow'),
+    );
+    const where = Where.merge(new Where(
+      new Equals(new Constant(`${leftColumn}`), `lQueue.colId`),
+      new Equals(new Constant(`${leftTable}`), `lQueue.tableId`),
+      // And right.
+      new Equals(new Constant(`${rightColumn}`), `rQueue.colId`),
+      new Equals(new Constant(`${rightTable}`), `rQueue.tableId`),
+    ));
+    const query = from.pipe(where).pipe(select);
+    return query;
+  }
+
+  const froms: From[] = [];
+  const wheres: Where[] = [];
+  // First add left and right tables.
+  let aliasCount = 0;
+  froms.push(new From(leftTable, `T${aliasCount++}`));
+  froms.push(new From(rightTable, `T${aliasCount++}`));
+
+  const leftAlias = `T${aliasCount - 2}`;
+  const rightAlias = `T${aliasCount - 1}`;
+
+  // Now lets filter relations.
+  let current: Expression = rel;
+  let lastAlias = rightAlias;
+  let lastColumn = 'id';
+
+  while (true) {
+    if (current === 'n') {
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${leftAlias}.id`)
+      ));
+      break;
+    } else if (isCellExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.${current[1]}`)
+      ));
+      current = current[2];
+      lastAlias = alias;
+      lastColumn = 'id';
+    } else if (isFilterExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.id`)
+      ));
+      lastAlias = alias;
+      lastColumn = current[1];
+      current = current[2];
+    } else {
+      throw new Error("Unknown expression");
+    }
+  }
+
+  // Now lets create a query.
+  // First we need to merge wheres.
+  const where = Where.merge(...wheres, new Where(
+    new Equals(new Constant(`${leftColumn}`), `lQueue.colId`),
+    new Equals(new Constant(`${leftTable}`), `lQueue.tableId`),
+    new Equals(`${leftAlias}.id`, `lQueue.rowId`),
+    // And right.
+    new Equals(new Constant(`${rightColumn}`), `rQueue.colId`),
+    new Equals(new Constant(`${rightTable}`), `rQueue.tableId`),
+    new Equals(`${rightAlias}.id`, `rQueue.rowId`),
+  ));
+  // Now we need to merge froms.
+  const from = From.merge(...froms, new From('queue', 'lQueue'), new From('queue', 'rQueue'));
+  // Now lets generate Select.
+  const select = new Select(
+    new Constant(leftTable, 'lTable'),
+    new Constant(leftColumn, 'lColumn'),
+    new ColumnAlias(`${leftAlias}.id`, 'lRow'),
+    new Constant(rightTable, 'rTable'),
+    new Constant(rightColumn, 'rColumn'),
+    new ColumnAlias(`${rightAlias}.id`, 'rRow'),
   );
 
   // and create a query.

@@ -1,10 +1,9 @@
-import {IEngine} from './Engine';
 import {SqlDatabase} from './SqlDatabase';
 import {printStats} from './utils';
-import {FastEngine} from './FastEngine';
+import {Engine} from './Engine';
 import {from} from 'fromit';
 
-function taxSchema(engine: IEngine) {
+function taxSchema(engine: Engine) {
   engine.apply([
     ['AddTable', 'Orders'],
     ['AddColumn', 'Orders', 'Price'],
@@ -17,12 +16,10 @@ function taxSchema(engine: IEngine) {
 const start = Date.now();
 
 const db = new SqlDatabase("sample.db");
-const engine = new FastEngine(db);
+const engine = new Engine(db);
 taxSchema(engine);
-// Add 2 tax rates.
-const count = 2000;
+const count = 1_000_000;
 console.log('count', count);
-// Add 100_000 orders with tax rate 2.
 engine.apply(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),
   {

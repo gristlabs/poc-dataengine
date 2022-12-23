@@ -1,12 +1,12 @@
 import {Pipe} from './Queries';
 import BetterSqlite from 'better-sqlite3';
 import {from} from 'fromit';
-import {Action, AddRecord, BulkAddRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
+import {Action, AddRecord, BulkAddRecord, BulkUpdateRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
 import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {virtualGraph} from './GraphQueries';
+import {orderGraph, virtualGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -30,7 +30,6 @@ export class SqlDatabase implements IDatabase {
     this.init();
   }
 
-
   private init() {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
@@ -38,6 +37,7 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare(`CREATE TABLE IF NOT EXISTS queue (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
       PRIMARY KEY(tableId, colId, rowId)
       )`).run();
+
   }
 
   public addTable(tableId: string): void {
@@ -72,7 +72,7 @@ export class SqlDatabase implements IDatabase {
         from(columns)
           .map(c => c.colId)
           .filter(colId => colId !== 'id')
-          .map(colId => [colId.toString(), data.map((row: any) => row[colId].toString())])
+          .map(colId => [colId.toString(), data.map((row: any) => row[colId] ?? null)])
           .toArray()
       )
     ];
@@ -182,17 +182,40 @@ export class SqlDatabase implements IDatabase {
 
   @measureTime
   public UpdateRecord(action: UpdateRecord) {
+    // Convert the action to a BulkUpdateRecord.
     const tableId = action[1];
-    const rowId = action[2]!;
+    const rowId = action[2];
     const values = action[3];
-    for (const colId in values) {
-      const prev = this._sql.prepare("SELECT " + colId + " FROM " + tableId + " WHERE id = ?").get(rowId)[colId];
-      this._sql.prepare("UPDATE " + tableId + " SET " + colId + " = ? WHERE id = ?").run(values[colId], rowId);
-      if (prev !== values[colId]) {
-        this.makeChange([tableId, colId, rowId]);
+    const colIds = Object.keys(values);
+    const bulkAction: BulkUpdateRecord = [
+      'BulkUpdateRecord',
+      tableId,
+      [rowId],
+      Object.fromEntries(colIds.map(colId => [colId, [values[colId]]]))
+    ];
+    this.BulkUpdateRecord(bulkAction);
+    return rowId;
+  }
+
+  @measureTime
+  public BulkUpdateRecord(action: BulkUpdateRecord) {
+    const tableId = action[1];
+    const rows = action[2]!;
+    const values = action[3];
+    const prevs = from(this._sql.prepare("SELECT * FROM " + tableId + " WHERE id IN (?)").all(rows)).lookup(x => x.id as number);
+    const colNames = Object.keys(values);
+    const sql = "UPDATE " + tableId + " SET " + colNames.map(colName => colName + " = ?").join(", ") + " WHERE id = ?";
+    const up = this._sql.prepare(sql);
+    for(const [i, row] of rows.entries()) {
+      up.run(...colNames.map(colName => values[colName][i]), rows);
+      const prev = prevs.get(row)![0];
+      for (const colName of colNames) {
+        if (prev[colName] !== values[colName][i]) {
+          this.makeChange([tableId, colName, row]);
+        }
       }
     }
-    return rowId;
+    return rows;
   }
 
   public RemoveRecord(action: RemoveRecord) {
@@ -314,19 +337,50 @@ export class DbGraph implements Graph {
     const query = `CREATE TABLE IF NOT EXISTS graph (
       lTable TEXT,
       lColumn TEXT,
-      dTable TEXT,
-      dColumn TEXT,
+      rTable TEXT,
+      rColumn TEXT,
       relation Text,
       type TEXT DEFAULT 't'
-      , PRIMARY KEY(lTable, lColumn, dTable, dColumn, relation, type))`;
+      , PRIMARY KEY(lTable, lColumn, rTable, rColumn, relation, type))`;
     db.update(query);
+
+
+    // db.update(`
+
+    // CREATE INDEX IF NOT EXISTS "left" ON "graph" (
+    //   "lTable",
+    //   "lColumn",
+    //   "type"
+    // )
+
+    // `)
+
+    // db.update(`
+
+    // CREATE INDEX  IF NOT EXISTS  "right" ON "graph" (
+    //   "rTable",
+    //   "rColumn",
+    //   "type"
+    // )
+
+    // `)
+
+    // db.update(`
+
+    // CREATE UNIQUE INDEX IF NOT EXISTS  "test" ON "queue" (
+    //   "tableId",
+    //   "colId",
+    //   "rowId"
+    // )
+
+    // `)
   }
   @cached
   edges(): Edge[] {
     const query = `SELECT * FROM graph`;
     return this.db.query(query).map((row) => {
       return {
-        column: [row.dTable, row.dColumn],
+        column: [row.rTable, row.rColumn],
         listener: [row.lTable, row.lColumn],
         relation: JSON.parse(row.relation),
         type: row.type,
@@ -335,43 +389,46 @@ export class DbGraph implements Graph {
   }
   @cached
   triggerListeners(data: Column): OutEdge[] {
-    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 't'`;
+    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE rTable = ? AND rColumn = ? AND type = 't'`;
     return this.db.query(query, ...data).map((row) => ({column: [row.lTable, row.lColumn], relation: JSON.parse(row.relation)}));
   }
   @cached
   orderOnlyListeners(data: Column): Column[] {
-    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE dTable = ? AND dColumn = ? AND type = 'o'`;
+    const query = `SELECT DISTINCT lTable, lColumn, relation FROM graph WHERE rTable = ? AND rColumn = ? AND type = 'o'`;
     return this.db.query(query, ...data).map((row) => [row.lTable, row.lColumn]);
   }
   @cached
   dependencies(listener: Column): OutEdge[] {
-    const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
-    return this.db.query(query, ...listener).map((row) => ({column: [row.dTable, row.dColumn], relation: JSON.parse(row.relation)}));
+    const query = `SELECT DISTINCT rTable, rColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 't'`;
+    return this.db.query(query, ...listener).map((row) => ({column: [row.rTable, row.rColumn], relation: JSON.parse(row.relation)}));
   }
   @cached
   orderDependencies(listener: Column): Column[] {
-    const query = `SELECT DISTINCT dTable, dColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 'o'`;
-    return this.db.query(query, ...listener).map((row) => [row.dTable, row.dColumn]);
+    const query = `SELECT DISTINCT rTable, rColumn, relation FROM graph WHERE lTable = ? AND lColumn = ? AND type = 'o'`;
+    return this.db.query(query, ...listener).map((row) => [row.rTable, row.rColumn]);
   }
   @measureTime
   addTriggerDep(listener: Column, data: Column, relation?: any): void {
     relation ??= 'n';
     relation = JSON.stringify(relation);
-    const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
+    const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, rTable, rColumn, relation, type) VALUES (
       ?, ?, ?, ?, ?, 't'
     )`;
     this.db.update(query, [listener[0], listener[1], data[0], data[1], relation]);
     this.clearCache();
+    this.updateGraph();
   }
   @measureTime
   addOrderDep(listener: Column, data: Column): void {
     const relation = JSON.stringify('*');
-    const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, dTable, dColumn, relation, type) VALUES (
+    const query = `INSERT OR IGNORE INTO graph (lTable, lColumn, rTable, rColumn, relation, type) VALUES (
       ?, ?, ?, ?, ?, 'o'
     )`;
     this.db.update(query, [listener[0], listener[1], data[0], data[1], relation]);
     this.clearCache();
+    this.updateGraph();
   }
+
   private clearCache() {
     for (const key in (this as any)) {
       if (key.endsWith('_cache')) {
@@ -380,28 +437,27 @@ export class DbGraph implements Graph {
     }
   }
   public updateGraph() {
-    const query = virtualGraph(this.edges());
+    const edges = this.edges();
+    let query = triggerGraph(edges);
     // Create dependency graph.
     this.db.update(`DROP VIEW IF EXISTS vgraph`);
     this.db.update(`CREATE VIEW vgraph AS ${query.toString() || EMPTY_GRAPH}`);
 
+    query = orderGraph(edges);
+    // Create order graph.
+    this.db.update(`DROP VIEW IF EXISTS ograph`);
+    this.db.update(`CREATE VIEW ograph AS ${query.toString() || EMPTY_GRAPH}`);
+
     // Create next queue.
     this.db.update(`DROP VIEW IF EXISTS next`);
     this.db.update(`CREATE VIEW next AS
+      -- Select all listeners that have no dependencies in queue
       SELECT queue.tableId, queue.colId, queue.rowId
       FROM queue AS queue
-      JOIN vgraph as r on r.lTable = queue.tableId AND r.lColumn = queue.colId AND queue.rowId = r.lRow
-      LEFT JOIN queue as dep on dep.tableId = r.rTable AND dep.colId = r.rColumn AND dep.rowId = r.rRow
-      LEFT JOIN (
-        SELECT queue.tableId, queue.colId, queue.rowId FROM queue
-        JOIN graph on graph.lTable = queue.tableId AND graph.lColumn = queue.colId and graph.type = 'o'
-        JOIN queue as dep on dep.tableId = graph.dTable AND dep.colId = graph.dColumn
-      ) o on o.tableId = queue.tableId AND o.colId = queue.colId AND o.rowId = queue.rowId
-      WHERE o.tableId IS NULL
-      GROUP by queue.tableId, queue.colId, queue.rowId
-      HAVING count(dep.tableId) = 0
+      LEFT JOIN ograph as r on r.lTable = queue.tableId AND r.lColumn = queue.colId AND queue.rowId = r.lRow
+      WHERE r.lTable IS NULL
       ORDER BY queue.tableId, queue.colId, queue.rowId
-      LIMIT 100
+      LIMIT 2000
     `);
 
     // Create deps view - all cells that we have.

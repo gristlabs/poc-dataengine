@@ -193,7 +193,7 @@ export function measureTime(target: any, prop: string, descriptor: PropertyDescr
     const end = Date.now();
     const took = end - start;
     if (took >= 100) {
-      console.log(`Method ${key} took ${took}ms`);
+      console.log(`Method ${key} took ${took}ms`, args);
     }
     myStat.count++;
     myStat.total += took;

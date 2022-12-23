@@ -16,7 +16,7 @@
   "scripts": {
     "start": "tsx ./src/index.ts",
     "dev": "tsx ./src/dev.ts",
-    "dev2": "tsx ./src/dev2.ts",
+    "perf": "STATS=1 tsx ./src/perf.ts",
     "compile": "tsc --noEmit",
     "test": "jest"
   }

@@ -70,6 +70,7 @@ export type AddTable = ['AddTable', string];
 export type AddColumn = ['AddColumn', string, string, string?, string?];
 export type AddRecord = ["AddRecord", string, number | null, any];
 export type BulkAddRecord = ["BulkAddRecord", string, (number | null)[], {[colId: string]: any[]}];
+export type BulkUpdateRecord = ["BulkUpdateRecord", string, (number)[], {[colId: string]: any[]}];
 export type UpdateRecord = ["UpdateRecord", string, number, any];
 export type RemoveRecord = ["RemoveRecord", string, number];
 export type TableData = [string, number[], {[colId: string]: any[]}];

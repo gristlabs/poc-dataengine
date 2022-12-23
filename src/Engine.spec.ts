@@ -1,11 +1,10 @@
 import {Engine} from './Engine';
-import {FastEngine} from './FastEngine';
 import {SqlDatabase} from './SqlDatabase';
 
 test("same formula as above but with assembled data engine", () => {
   // This time use SqlDatabase.
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
   engine.apply(['AddTable', 'Table1']);
   engine.apply(['AddColumn', 'Table1', 'A', 'Int']);
   engine.apply(['AddColumn', 'Table1', 'B', 'Int']);
@@ -28,7 +27,7 @@ test("same formula as above but with assembled data engine", () => {
 
 test("engine works for simple formulas", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
 
   engine.apply(['AddTable', 'Table1']);
   engine.apply(['AddColumn', 'Table1', 'A', 'Int']);
@@ -56,7 +55,7 @@ test("engine works for simple formulas", () => {
 
 test("engine works for reference formulas", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
 
   engine.apply(['AddTable', 'Table1']);
   engine.apply(['AddColumn', 'Table1', 'A', 'Int']);
@@ -80,7 +79,7 @@ test("engine works for reference formulas", () => {
 
 test("engine works for lookups formulas", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
 
   engine.apply(['AddTable', 'Users']);
   engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
@@ -115,7 +114,7 @@ test("engine works for lookups formulas", () => {
 
 test("engine works for advance lookups formulas", () => {
   const db = new SqlDatabase();
-  let engine = new FastEngine(db);
+  let engine = new Engine(db);
 
   engine.apply(['AddTable', 'Users']);
   engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
@@ -164,7 +163,7 @@ test("engine works for advance lookups formulas", () => {
   ]);
 
   // Now recreate everything and test that it works after a reload.
-  engine = new FastEngine(db);
+  engine = new Engine(db);
 
   result = engine.apply(['UpdateRecord', 'Users', 2, {Name: 'Bob', Email: 'bob@example.com'}]);
   expect(result).toEqual([
@@ -179,7 +178,7 @@ test("engine works for advance lookups formulas", () => {
 
 test("engine works for parent formula", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
 
   engine.apply(['AddTable', 'Expenses']);
   engine.apply(['AddColumn', 'Expenses', 'Day', 'Numeric']);
@@ -228,7 +227,7 @@ test("engine works for parent formula", () => {
 
 test("engine works for multiple rows", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
   engine.apply([
     ['AddTable', 'Tax'],
     ['AddColumn', 'Tax', 'Rate'],
@@ -259,7 +258,7 @@ test("engine works for multiple rows", () => {
 
 test("engine works for order only dependencies", () => {
   const db = new SqlDatabase();
-  const engine = new FastEngine(db);
+  const engine = new Engine(db);
 
   engine.apply(['AddTable', 'Users']);
   engine.apply(['AddColumn', 'Users', 'Name', 'Text']);
