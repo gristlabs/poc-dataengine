@@ -37,7 +37,6 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare(`CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
       PRIMARY KEY(tableId, colId, rowId)
       )`).run();
-
   }
 
   public addTable(tableId: string): void {
@@ -94,12 +93,6 @@ export class SqlDatabase implements IDatabase {
     return result as Cell[];
   }
 
-  public pipeQuery(query: Pipe | string, args: any = {}) {
-    const sql = query.toString().replace(/{rowId}/g, args.rowId);
-    if (!sql) return [];
-    return this.query(sql);
-  }
-
   @measureTime
   public query(query: string, ...args: any[]) {
     try {
@@ -126,7 +119,6 @@ export class SqlDatabase implements IDatabase {
     this._sql.close();
   }
 
-  @measureTime
   public apply(action: Action) {
     return (this as any)[action[0]](action);
   }
@@ -141,6 +133,7 @@ export class SqlDatabase implements IDatabase {
     return ids[0];
   }
 
+  @measureTime
   public BulkAddRecord(action: BulkAddRecord) {
     const tableId = action[1];
     const rowIds = action[2];
@@ -170,23 +163,15 @@ export class SqlDatabase implements IDatabase {
     return rowIds;
   }
 
-
-  public touch(tableId: string, rowId: number): void {
-    this.makeChange([tableId, 'id', rowId]);
-    for (const {colId} of this.columns(tableId)) {
-      this.makeChange([tableId, colId, rowId]);
-    }
-  }
-
   public tran(action: () => void) {
     this._sql.transaction(action)();
   }
 
+  @measureTime
   private makeChange(cell: Cell) {
     this._sql.prepare("INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
   }
 
-  @measureTime
   public UpdateRecord(action: UpdateRecord) {
     // Convert the action to a BulkUpdateRecord.
     const tableId = action[1];
@@ -244,102 +229,6 @@ function mapType(type?: string | undefined) {
   }
 }
 
-type Schema = {
-  keys: {name: string, type: string}[],
-  values: {name: string, type: string}[]
-}
-
-function escape(value: any) {
-  if (typeof value === 'string') {
-    return "'" + value.replace(/'/g, "''") + "'";
-  }
-  return value;
-}
-
-export class DbDict<K extends any[], V> implements IDictionary<K, V> {
-  constructor(private db: SqlDatabase, private name: string, private schema: Schema) {
-    const columns = from(schema.keys).concat(schema.values)
-      .map(({name, type}) => `"${name}" ${mapType(type)}`).join(', ');
-    const key = from(schema.keys).map(({name}) => `"${name}"`).join(', ');
-    const query = `CREATE TABLE IF NOT EXISTS ${name} (${columns}, PRIMARY KEY(${key}))`;
-    db.update(query);
-  }
-  @measureTime
-  set(key: K, value: any): void {
-    const keys = this.schema.keys.map(({name}) => name);
-    const columns = this.schema.keys.concat(this.schema.values).map(({name}) => name).join(', ');
-    const values = key.map(escape);
-    for (const {name, type} of this.schema.values) {
-      values.push(escape(value[name]));
-    }
-    const query = `INSERT INTO ${this.name} (${columns}) VALUES (${values.join(', ')})
-    ON CONFLICT (${keys.join(', ')}) DO UPDATE SET
-      ${from(this.schema.values).map(({name}) => `${name} = excluded.${name}`).join(', ')}
-  `;
-    this.db.update(query);
-  }
-  get(key: K): V | undefined;
-  get(key: K, def: () => V): V;
-  @measureTime
-  get(key: K, def?: () => V): V | undefined {
-    if (def) {
-      const value = this.get(key);
-      if (!value) {
-        const result = def();
-        this.set(key, result);
-        return result;
-      }
-    } else {
-      const values = this.schema.values.map(({name}) => name);
-      const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
-      return this.db.pipeQuery(`SELECT ${values} FROM ${this.name} WHERE ${filter}`)[0];
-    }
-  }
-  @measureTime
-  has(key: K): boolean {
-    const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
-    const query = `SELECT COUNT(1) as cnt FROM ${this.name} WHERE ${filter} LIMIT 1`;
-    return this.db.pipeQuery(query)[0].cnt > 0;
-  }
-  @measureTime
-  delete(key: K): void {
-    const filter = this.schema.keys.map(({name}, i) => `${name} = ${escape(key[i])}`).join(' AND ');
-    const query = `DELETE FROM ${this.name} WHERE ${filter}`;
-    this.db.update(query);
-  }
-  @measureTime
-  clear(): void {
-    const query = `DELETE FROM ${this.name}`;
-    this.db.update(query);
-  }
-  @measureTime
-  keys(): Iterable<K> {
-    const filter = this.schema.keys.map(({name}) => name).join(', ');
-    const query = `SELECT ${filter} FROM ${this.name}`;
-    return from(this.db.pipeQuery(query)).map(row => this.schema.keys.map(({name}) => row[name]) as any);
-  }
-  @measureTime
-  values(): Iterable<V> {
-    const filter = this.schema.values.map(({name}) => name).join(', ');
-    const query = `SELECT ${filter} FROM ${this.name}`;
-    return this.db.pipeQuery(query);
-  }
-  @measureTime
-  size(): number {
-    return this.db.size(this.name);
-  }
-  *[Symbol.iterator](): Iterator<[K, V]> {
-    const query = `SELECT * FROM ${this.name}`;
-    const rows = this.db.pipeQuery(query);
-    for (const row of rows) {
-      const key: any = this.schema.keys.map(({name}) => row[name]);
-      const obj: any = {};
-      this.schema.values.forEach(({name}) => obj[name] = row[name]);
-      yield [key, obj];
-    }
-  }
-}
-
 export class DbGraph implements Graph {
   constructor(private db: SqlDatabase) {
     const query = `CREATE TABLE IF NOT EXISTS graph (
@@ -360,21 +249,21 @@ export class DbGraph implements Graph {
     // Now create couple of views used by the algorithm.
 
     // First next formula recalc. This is a recalc that contains all cells that have no dependencies.
-    this.db.update(`DROP VIEW IF EXISTS next`);
-    this.db.update(`CREATE VIEW next AS
+    this.db.update(`DROP VIEW IF EXISTS queue`);
+    this.db.update(`CREATE VIEW queue AS
       SELECT recalc.tableId, recalc.colId, recalc.rowId
       FROM recalc AS recalc
       LEFT JOIN ograph as r on r.lTable = recalc.tableId AND r.lColumn = recalc.colId AND recalc.rowId = r.lRow
       WHERE r.lTable IS NULL
       ORDER BY recalc.tableId, recalc.colId, recalc.rowId
-      LIMIT 2000
+      LIMIT 2000 -- Limit the number of cells to recalc at once.
     `);
 
     // Next a view that returns all cells that are needed for the next formula recalc.
     this.db.update(`DROP VIEW IF EXISTS deps`);
     this.db.update(`CREATE VIEW deps AS
       SELECT g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
-      FROM next n
+      FROM queue n -- get 
       JOIN tgraph g ON g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
     `);
   }

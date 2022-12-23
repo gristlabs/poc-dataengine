@@ -31,15 +31,6 @@ export interface IDatabase {
    */
   changes(): Cell[];
   /**
-   * Marks whole row as changed. Useful for removes and adds.
-   */
-  touch(tableId: string, rowId: number): void;
-  /**
-   * Performs a query on the database. Args is a an object for the Pipe abstraction, it primary use now
-   * is to hold the {rowId} parameter.
-   */
-  pipeQuery(query: Pipe, args: any): any[];
-  /**
    * Reads all tableIds from the database.
    */
   tables(): string[];

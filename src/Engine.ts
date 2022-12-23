@@ -178,7 +178,7 @@ export class Engine {
 
   @measureTime
   private getNextCells() {
-    const result = this.db.query(`select tableId, colId, rowId from next`)
+    const result = this.db.query(`select tableId, colId, rowId from queue`)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);
     return result;
   }

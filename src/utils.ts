@@ -179,7 +179,7 @@ interface Stat {
 }
 
 const stats = new Map<string, Stat>();
-
+const reported = new Set<string>();
 
 export function measureTime(target: any, prop: string, descriptor: PropertyDescriptor) {
   if (!process.env.STATS) return descriptor;
@@ -192,8 +192,9 @@ export function measureTime(target: any, prop: string, descriptor: PropertyDescr
     const result = original.apply(this, args);
     const end = Date.now();
     const took = end - start;
-    if (took >= 100) {
+    if (took >= 100 && !reported.has(key)) {
       console.log(`Method ${key} took ${took}ms`, args);
+      reported.add(key);
     }
     myStat.count++;
     myStat.total += took;
