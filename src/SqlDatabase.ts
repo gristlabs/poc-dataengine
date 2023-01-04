@@ -6,7 +6,7 @@ import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
+import {listenerGraph, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -38,6 +38,17 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare(`CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
       PRIMARY KEY(tableId, colId, rowId)
       )`).run();
+    this._sql.prepare(`
+    CREATE INDEX IF NOT EXISTS "recalc_state" ON "recalc" (
+      "state"
+    )
+    `).run();
+    this._sql.prepare(`
+    CREATE INDEX IF NOT EXISTS "recalc_indegree" ON "recalc" (
+      "indegree"
+    );
+    `).run();
+
   }
 
   public addTable(tableId: string): void {
@@ -266,7 +277,8 @@ export class DbGraph implements Graph {
     db.update(query);
 
     // Create empty graphs, first a trigger graph.
-    this.db.update(`CREATE VIEW IF NOT EXISTS  tgraph AS ${EMPTY_GRAPH}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS tgraph AS ${EMPTY_GRAPH}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS lgraph AS ${EMPTY_LGRAPH}`);
     // Then an order graph (graph only for ordering dependencies in the recalc table)
     this.db.update(`CREATE VIEW IF NOT EXISTS ograph AS ${EMPTY_GRAPH}`);
 
@@ -277,17 +289,16 @@ export class DbGraph implements Graph {
     this.db.update(`CREATE VIEW queue AS
       SELECT recalc.tableId, recalc.colId, recalc.rowId
       FROM recalc AS recalc
-      LEFT JOIN ograph as r on r.lTable = recalc.tableId AND r.lColumn = recalc.colId AND recalc.rowId = r.lRow
-      WHERE r.lTable IS NULL
+      WHERE indegree = 0
       ORDER BY recalc.tableId, recalc.colId, recalc.rowId
-      LIMIT 2000 -- Limit the number of cells to recalc at once.
+      LIMIT 10000 -- Limit the number of cells to recalc at once.
     `);
 
     // Next a view that returns all cells that are needed for the next formula recalc.
     this.db.update(`DROP VIEW IF EXISTS deps`);
     this.db.update(`CREATE VIEW deps AS
       SELECT g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
-      FROM queue n -- get 
+      FROM queue n
       JOIN tgraph g ON g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
     `);
   }
@@ -333,11 +344,14 @@ export class DbGraph implements Graph {
   }
   public updateGraph() {
     const edges = this.edges();
-    let query = triggerGraph(edges);
     this.db.tran(() => {
+      let query = triggerGraph(edges);
       // Create dependency graph.
       this.db.update(`DROP VIEW IF EXISTS tgraph`);
       this.db.update(`CREATE VIEW tgraph AS ${query.toString() || EMPTY_GRAPH}`);
+      query = listenerGraph(edges);
+      this.db.update(`DROP VIEW IF EXISTS lgraph`);
+      this.db.update(`CREATE VIEW lgraph AS ${query.toString() || EMPTY_LGRAPH}`);
       query = orderGraph(edges);
       // Create order graph.
       this.db.update(`DROP VIEW IF EXISTS ograph`);
@@ -347,3 +361,4 @@ export class DbGraph implements Graph {
 }
 
 const EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow FROM (SELECT 1 WHERE 0)';
+const EMPTY_LGRAPH = 'SELECT 1 as tableId, 1 as colId, 1 as rowId FROM (SELECT 1 WHERE 0)';

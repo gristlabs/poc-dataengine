@@ -13,12 +13,12 @@ function taxSchema(engine: Engine) {
 }
 
 // Measure time of this program.
-const start = Date.now();
 
+const start = Date.now();
 const db = new SqlDatabase();
 const engine = new Engine(db);
 taxSchema(engine);
-const count = 10_000;
+const count = 300_000;
 console.log('count', count);
 engine.apply(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),

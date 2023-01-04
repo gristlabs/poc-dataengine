@@ -11,7 +11,7 @@ import {
   RemoveRecord,
   UpdateRecord
 } from './types';
-import {Dictionary, measureTime, OrderedSet, ref} from './utils';
+import {Dictionary, log, measureTime, OrderedSet, ref} from './utils';
 
 export class Engine {
   private graph: DbGraph;
@@ -50,6 +50,7 @@ export class Engine {
       this.rawActions(actions);
       this.recalculate();
     });
+    // this.rawActions(actions);
     // this.recalculate();
     return this.log;
   }
@@ -88,14 +89,19 @@ export class Engine {
     // Buffer recalculated cells. We will remove them from the recalc table at the end of a batch.
     const cells = new OrderedSet<Cell>();
     start: while (true) {
-      // First invalidate all the cells that are affected by the changes.
-      this.invalidate();
       // If we have some cells that were recalculated in the previous batch, remove them from the recalc table.
       this.removeFromRecalc(cells);
+      // First invalidate all the cells that are affected by the changes.
+      this.invalidate();
       cells.clear();
       // Now get all cells that don't have dependencies in recalc table.
       const nextCells = this.getNextCells();
       if (nextCells.length === 0) {
+        // Make sure we don't have recalc records at all.
+        const recalcCount = this.db.query("select count(*) as cnt from recalc")[0].cnt;
+        if (recalcCount > 0) {
+          throw new Error("Recalc table is not empty");
+        }
         break;
       }
       // Next the scope (with all the dependencies) for all cells read. This method checks internally
@@ -116,13 +122,30 @@ export class Engine {
         // We also don't need to remove this cell from the recalc table just yet.
         cells.add(cell);
       }
+      const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
+      console.log("Query length: " + length);
+      if (length < 2000000 && length > 1000000) {
+        break;
+      }
     }
   }
 
   private removeFromRecalc(cells: OrderedSet<Cell>) {
-    for (const cell of cells) {
-      this.db.update('DELETE FROM recalc WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
-    }
+    this.db.tran(() => {
+      for (const cell of cells) {
+        // Decrease indegree of all listeners.
+        this.db.update(`
+        UPDATE recalc
+          SET indegree = max(0, indegree - 1)
+        FROM ograph o 
+        WHERE o.lTable = recalc.tableId AND o.lColumn = recalc.colId AND o.lRow = recalc.rowId
+        AND o.rTable = ? AND o.rColumn = ? AND o.rRow = ?
+      `, cell);
+      }
+      for (const cell of cells) {
+        this.db.update('DELETE FROM recalc WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
+      }
+    });
   }
 
   @measureTime
@@ -150,16 +173,14 @@ export class Engine {
   @measureTime
   private recalculateCell(formulaCell: Cell) {
     const code = this.formulas.get(Column(...formulaCell))!;
-    // Prepare the "engine" where we will evaluate the formula.
-    // First is an evaluator.
     const result = this.evaluateFormula(code, formulaCell);
     if (result instanceof Needs) {
       const listener: Column = Column(...formulaCell)
       const dependency: Column = Column(...result.cell);
       const relation = result.cell[2];
-      // Update the graph.
       this.graph.addTriggerDep(listener, dependency, relation);
-      // Inform engine that graph has changed.
+      // We have new deps for this cell, update it in recalc so that it will have its indegree calculated.
+      this.db.update(`UPDATE recalc set state = 'updated' where tableId = ? and colId = ? and rowId = ?`, formulaCell);
       return 'retry';
     } else {
       const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], {[formulaCell[1]]: result}];
@@ -169,21 +190,75 @@ export class Engine {
 
   @measureTime
   public invalidate() {
+    this.db.tran(() => {
+      // Put all listeners in the recalc table with status added.
+      // For those that are already there, set status invalidated.
+      this.invalidateListeners();
+      // Calculate indegree of all added cells.
+      this.calculateIndegree();
+      // Increment indegree for all listeners.
+      this.incrementInDegree();
+      this.updateStatuses();
+      // Clear changes.
+      this.db.clear();
+    });
+  }
+
+  @measureTime
+  private updateStatuses() {
+    this.db.rawUpdate(`
+      UPDATE recalc
+        SET state = 'invalidated'
+      WHERE state IN ('updated', 'added')
+    `);
+  }
+
+  @measureTime
+  private incrementInDegree() {
+    this.db.rawUpdate(`
+    UPDATE recalc as r
+      SET indegree = r.indegree + 1
+    FROM ograph o 
+    -- Update only listeners of the added cells (not those that are already there)
+    JOIN recalc d ON o.rTable = d.tableId AND o.rColumn = d.colId AND o.rRow = d.rowId and d.state = 'added'
+    WHERE
+      -- increment only invalidated cells (those that are already in the recalc table)
+      r.state = 'invalidated' AND
+      -- JOIN clause with ograph (order graph), we are updating listeners from the graph that are in recalc.
+      o.lTable = r.tableId AND o.lColumn = r.colId AND o.lRow = r.rowId
+    `);
+  }
+
+  @measureTime
+  private calculateIndegree() {
+    this.db.rawUpdate(`
+      UPDATE recalc as r
+      SET indegree = (
+        SELECT COUNT(*) FROM (SELECT distinct d.* from ograph o
+        JOIN recalc d ON d.tableId = o.rTable AND d.colId = o.rColumn AND d.rowId = o.rRow
+        WHERE o.lTable = r.tableId AND o.lColumn = r.colId AND o.lRow = r.rowId)
+      )
+      WHERE state in ('updated', 'added')
+      `);
+  }
+
+  @measureTime
+  private invalidateListeners() {
     this.db.rawUpdate(`
       -- Insert all listeners of the changed cells to the recalc (if they are not already there).
-      INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-      SELECT lTable, lColumn, lRow from tgraph
-      JOIN changes ON
-        tgraph.rTable = changes.tableId AND
-        tgraph.rColumn = changes.colId AND
-        tgraph.rRow = changes.rowId
+      INSERT INTO recalc (tableId, colId, rowId, state)
+      SELECT DISTINCT tableId, colId, rowId, 'added' 
+      FROM lgraph WHERE true
+      ON CONFLICT (tableId, colId, rowId) DO UPDATE
+        SET state = 'invalidated'
     `);
-    // Clear changes.
-    this.db.clear();
   }
 
   @measureTime
   private getNextCells() {
+    // Getting next cells is easy, just query the queue. It filters recalc by indegree = 0
+    // and limits the number of cells to recalculate at once. It also sorts them so that we have
+    // some determinism (for debugging primarily).
     const result = this.db.query(`select tableId, colId, rowId from queue`)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);
     return result;
@@ -238,7 +313,7 @@ export class Engine {
     }
     // If this is ref remember it
     // TODO, schema should be handled differently.
-  
+
     this.db.addColumn(tableId, columnId, type, formula);
     if (type && type.startsWith("Ref")) {
       const table = type.split(':')[1];
