@@ -40,13 +40,7 @@ export class SqlDatabase implements IDatabase {
   }
 
   public addTable(tableId: string): void {
-    this._sql.prepare("CREATE TABLE IF NOT EXISTS " + tableId + " (id INTEGER)").run();
-    this._sql.prepare(`
-    CREATE INDEX IF NOT EXISTS "${tableId}_idx" ON "${tableId}" (
-      "id"
-    )
-    `).run();
-
+    this._sql.prepare("CREATE TABLE IF NOT EXISTS " + tableId + " (id INTEGER PRIMARY KEY)").run();
     this._sql.prepare("INSERT INTO _grist_Tables (tableId) VALUES (?)").run(tableId);
   }
 

@@ -237,11 +237,12 @@ export class Engine {
     }
     // If this is ref remember it
     // TODO, schema should be handled differently.
+  
+    this.db.addColumn(tableId, columnId, type, formula);
     if (type && type.startsWith("Ref")) {
       const table = type.split(':')[1];
       this.refs.set([tableId, columnId], table);
     }
-    this.db.addColumn(tableId, columnId, type, formula);
     // If this is a formula column, it depends on the id column.
     if (formula) {
       this.graph.addTriggerDep([tableId, columnId], [tableId, 'id'], 'n');
