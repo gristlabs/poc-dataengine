@@ -27,6 +27,7 @@ export class SqlDatabase implements IDatabase {
     this._sql.prepare('PRAGMA journal_mode = WAL;').run();
     this._sql.prepare('PRAGMA synchronous = OFF;').run();
     this._sql.prepare('PRAGMA trusted_schema = OFF;').run();
+
     this.init();
   }
 
@@ -87,11 +88,16 @@ export class SqlDatabase implements IDatabase {
     return result as Cell[];
   }
 
+  @cached
+  private create(query: string) {
+    return this._sql.prepare(query);
+  }
+
   @measureTime
   public query(query: string, ...args: any[]) {
     try {
       log(query);
-      return this._sql.prepare(query).all(...args);
+      return this.create(query).all(...args);
     } catch (err) {
       throw err;
     }
@@ -100,7 +106,7 @@ export class SqlDatabase implements IDatabase {
   @measureTime
   public update(query: string, args: any[] = []) {
     log(query);
-    return this._sql.prepare(query).run(args);
+    return this.create(query).run(args);
   }
 
   @measureTime
@@ -142,8 +148,8 @@ export class SqlDatabase implements IDatabase {
     }
     const colIds = Object.keys(columns);
     const intStmtSql = `INSERT INTO ${tableId} (${colIds.map(x => x + ", ").join('')} id) VALUES (${colIds.map(x => '?, ').join('')}?)`;
-    const insStmt = this._sql.prepare(intStmtSql);
-    const changeStmt = this._sql.prepare(`INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)`);
+    const insStmt = this.create(intStmtSql);
+    const changeStmt = this.create(`INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)`);
     this._sql.transaction(() => {
       for (let i = 0; i < rowIds.length; i++) {
         const rowId = rowIds[i];
@@ -161,25 +167,32 @@ export class SqlDatabase implements IDatabase {
     this._sql.transaction(action)();
   }
 
+
   @measureTime
   private makeChange(cell: Cell) {
-    this._sql.prepare("INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
+    this.create("INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
   }
 
+  @measureTime
   public UpdateRecord(action: UpdateRecord) {
     // Convert the action to a BulkUpdateRecord.
     const tableId = action[1];
     const rowId = action[2];
     const values = action[3];
     const colIds = Object.keys(values);
-    const bulkAction: BulkUpdateRecord = [
-      'BulkUpdateRecord',
-      tableId,
-      [rowId],
-      Object.fromEntries(colIds.map(colId => [colId, [values[colId]]]))
-    ];
-    this.BulkUpdateRecord(bulkAction);
-    return rowId;
+    const prevStmt = this.create("SELECT * FROM " + tableId + " WHERE id = ?");
+    const upStmt = this.create("UPDATE " + tableId + " SET " + colIds.map(c => c + " = ?").join(", ") + " WHERE id = ?");
+    this._sql.transaction(() => {
+      const record = prevStmt.get(rowId);
+      // Make the update in database.
+      upStmt.run(...colIds.map(colName => values[colName]), rowId);
+      // Record the changes.
+      for (const colId of colIds) {
+        if (record[colId] !== values[colId]) {
+          this.makeChange([tableId, colId, rowId]);
+        }
+      }
+    })();
   }
 
   @measureTime
