@@ -103,9 +103,27 @@ export class SqlDatabase implements IDatabase {
     }
   }
 
+  // Same method as above, but for measuring performance of the two methods separately.
+  // Primarily used by methods that are measured themselves.
+  @measureTime
+  public rawQuery(query: string, ...args: any[]) {
+    try {
+      return this.create(query).all(...args);
+    } catch (err) {
+      throw err;
+    }
+  }
+
   @measureTime
   public update(query: string, args: any[] = []) {
     log(query);
+    return this.create(query).run(args);
+  }
+
+  // Same method as above, but with different name to make it easier to measure
+  // performance of the two methods separately.
+  @measureTime
+  public rawUpdate(query: string, args: any[] = []) {
     return this.create(query).run(args);
   }
 
@@ -133,7 +151,6 @@ export class SqlDatabase implements IDatabase {
     return ids[0];
   }
 
-  @measureTime
   public BulkAddRecord(action: BulkAddRecord) {
     const tableId = action[1];
     const rowIds = action[2];

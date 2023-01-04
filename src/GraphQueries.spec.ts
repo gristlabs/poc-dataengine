@@ -31,7 +31,7 @@ test("simple expression works", () => {
   expect(query.toString()).toBe(trims`
   
   
-  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION ALL SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation
    FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.A AND T2.id = T0.id
 
   `);
@@ -84,7 +84,7 @@ test("simple filter expression works", () => {
 
   expect(query.toString()).toBe(trims`
 
-  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n","f"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.id AND T2.A = T0.id
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION ALL SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n","f"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.id AND T2.A = T0.id
 
 
   `);
@@ -108,7 +108,7 @@ test("more complex queries", () => {
 
   expect(query.toString()).toBe(trims`
 
-  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.A AND T2.id = T0.id UNION SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'C' AS rColumn, T1.id AS rRow, T1.C AS value, '["T","B",["T","A","n"]]' AS relation FROM T AS T0, T AS T1, T AS T2, T AS T3 WHERE T1.id = T2.B AND T2.id = T3.A AND T3.id = T0.id
+  SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'A' AS rColumn, T1.id AS rRow, T1.A AS value, '"n"' AS relation FROM T AS T0, T AS T1 WHERE T1.id = T0.id UNION ALL SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'B' AS rColumn, T1.id AS rRow, T1.B AS value, '["T","A","n"]' AS relation FROM T AS T0, T AS T1, T AS T2 WHERE T1.id = T2.A AND T2.id = T0.id UNION ALL SELECT 'T' AS lTable, 'S' AS lColumn, T0.id AS lRow, 'T' AS rTable, 'C' AS rColumn, T1.id AS rRow, T1.C AS value, '["T","B",["T","A","n"]]' AS relation FROM T AS T0, T AS T1, T AS T2, T AS T3 WHERE T1.id = T2.B AND T2.id = T3.A AND T3.id = T0.id
 
   `);
 

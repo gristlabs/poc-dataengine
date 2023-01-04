@@ -125,11 +125,12 @@ export class Engine {
     }
   }
 
+  @measureTime
   private fillScope() {
     // Create a new scope.
     this.scope = new Scope();
     // Load all cells that are needed for formulas that are ready to be calculated.
-    const deps = this.db.query(`SELECT * FROM deps`);
+    const deps = this.db.rawQuery(`SELECT * FROM deps`);
     // Load all the edges we know about and inform the scope that we have loaded data for them.
     const resolved = this.graph.edges();
     for (const row of deps) {
@@ -168,7 +169,7 @@ export class Engine {
 
   @measureTime
   public invalidate() {
-    this.db.update(`
+    this.db.rawUpdate(`
       -- Insert all listeners of the changed cells to the recalc (if they are not already there).
       INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
       SELECT lTable, lColumn, lRow from tgraph

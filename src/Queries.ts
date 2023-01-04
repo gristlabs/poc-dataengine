@@ -271,3 +271,19 @@ export class Union extends BasePipe {
     return this.pipes.map(pipe => pipe.toString()).join(" UNION ");
   }
 }
+
+export class UnionAll extends BasePipe {
+  public pipes: BasePipe[] = [];
+  constructor(...pipes: Pipe[]) {
+    super();
+    this.pipes = [...pipes] as any;
+  }
+  *doTransform(rows: Iterable<any>, context: any): Iterable<any> {
+    for(const pipe of this.pipes) {
+      yield* pipe.transform(rows, context);
+    }
+  }
+  toString() {
+    return this.pipes.map(pipe => pipe.toString()).join(" UNION ALL ");
+  }
+}

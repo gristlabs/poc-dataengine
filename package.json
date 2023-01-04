@@ -15,7 +15,7 @@
   },
   "scripts": {
     "start": "tsx ./src/index.ts",
-    "dev": "tsx ./src/dev.ts",
+    "dev": "STATS=1 tsx ./src/dev.ts",
     "test:speed": "STATS=1 tsx ./src/perf.ts",
     "compile": "tsc --noEmit",
     "test": "jest"

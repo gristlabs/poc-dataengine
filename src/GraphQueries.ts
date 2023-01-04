@@ -1,5 +1,5 @@
 import {Edge} from './Graph';
-import {ColumnAlias, Constant, Equals, From, In, Pipe, Select, Union, Where} from './Queries';
+import {ColumnAlias, Constant, Equals, From, In, Pipe, Select, Union, UnionAll, Where} from './Queries';
 import {isCellExp, isFilterExp as isFilterExp, Expression, isConstant, RowExp, Column} from './types';
 
 // Here is sample graph for a formula F = $A.B.C
@@ -81,11 +81,11 @@ export function convert(exp: Expression): Pipe {
 
 
 export function triggerGraph(edges: Edge[]) {
-  return new Union(...edges.filter(e => e.relation !== '*').map(triggerEdge));
+  return new UnionAll(...edges.filter(e => e.relation !== '*').map(triggerEdge));
 }
 
 export function orderGraph(edges: Edge[]) {
-  return new Union(...edges.map(orderEdge));
+  return new UnionAll(...edges.map(orderEdge));
 }
 
 function triggerEdge(edge: Edge) {

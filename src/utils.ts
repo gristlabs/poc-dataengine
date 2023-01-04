@@ -176,6 +176,7 @@ interface Stat {
   min: number;
   max: number;
   avg: number;
+  args: string;
 }
 
 const stats = new Map<string, Stat>();
@@ -187,7 +188,7 @@ export function measureTime(target: any, prop: string, descriptor: PropertyDescr
   const name = target.constructor?.name;
   const key = `${name}.${prop}`;
   descriptor.value = function (...args: any[]) {
-    const myStat = stats.get(key) || {count: 0, total: 0, min: -1, max: 0, avg: 0};
+    const myStat = stats.get(key) || {count: 0, total: 0, min: -1, max: 0, avg: 0, args: ''};
     const start = Date.now();
     const result = original.apply(this, args);
     const end = Date.now();
@@ -201,6 +202,7 @@ export function measureTime(target: any, prop: string, descriptor: PropertyDescr
     myStat.min = myStat.min === -1 ? took : Math.min(myStat.min, took);
     myStat.max = Math.max(myStat.max, took);
     myStat.avg = myStat.total / myStat.count;
+    // myStat.args = took === myStat.max ? JSON.stringify(args) : myStat.args;
     stats.set(key, myStat);
     return result;
   };
@@ -212,6 +214,10 @@ export function printStats() {
   for (const [key, stat] of from(stats).orderBy(x => x[1].total).reverse()) {
     console.log(`${key}: ${stat.count} calls, ${stat.total}ms total, ${stat.min}ms min, ${stat.max}ms max, ${stat.avg}ms avg`);
   }
+  // for (const [key, stat] of from(stats).orderBy(x => x[1].total).reverse()) {
+  //   if (stat.args && stat.args.length < 200)
+  //   console.log(`${key}: Max: ${stat.args}`);
+  // }
 }
 
 
