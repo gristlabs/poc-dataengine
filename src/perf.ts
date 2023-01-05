@@ -18,7 +18,7 @@ const start = Date.now();
 const db = new SqlDatabase();
 const engine = new Engine(db);
 taxSchema(engine);
-const count = 300_000;
+const count = 100_000;
 console.log('count', count);
 engine.apply(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),
@@ -28,4 +28,6 @@ engine.apply(['BulkAddRecord', 'Orders',
   }]);
 db.close();
 console.log(`Time: ${Date.now() - start}ms`);
+console.log(`Time: ${(Date.now() - start) / 1000}s`);
+console.log(`Time: ${(Date.now() - start) / 1000 / 60}m`);
 printStats();

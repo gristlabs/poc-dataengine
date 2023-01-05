@@ -6,7 +6,7 @@ import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {listenerGraph, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
+import {depsGraph, listenerGraph, listenersOfAdded, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -39,8 +39,11 @@ export class SqlDatabase implements IDatabase {
       PRIMARY KEY(tableId, colId, rowId)
       )`).run();
     this._sql.prepare(`
-    CREATE INDEX IF NOT EXISTS "recalc_state" ON "recalc" (
-      "state"
+    CREATE UNIQUE INDEX IF NOT EXISTS "recalc_state" ON "recalc" (
+      "state",
+      "tableId"	ASC,
+      "colId"	ASC,
+      "rowId"	ASC
     )
     `).run();
     this._sql.prepare(`
@@ -279,28 +282,10 @@ export class DbGraph implements Graph {
     // Create empty graphs, first a trigger graph.
     this.db.update(`CREATE VIEW IF NOT EXISTS tgraph AS ${EMPTY_GRAPH}`);
     this.db.update(`CREATE VIEW IF NOT EXISTS lgraph AS ${EMPTY_LGRAPH}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS agraph AS ${EMPTY_LGRAPH}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS dgraph AS ${EMPTY_DGRAPH}`);
     // Then an order graph (graph only for ordering dependencies in the recalc table)
     this.db.update(`CREATE VIEW IF NOT EXISTS ograph AS ${EMPTY_GRAPH}`);
-
-    // Now create couple of views used by the algorithm.
-
-    // First next formula recalc. This is a recalc that contains all cells that have no dependencies.
-    this.db.update(`DROP VIEW IF EXISTS queue`);
-    this.db.update(`CREATE VIEW queue AS
-      SELECT recalc.tableId, recalc.colId, recalc.rowId
-      FROM recalc AS recalc
-      WHERE indegree = 0
-      ORDER BY recalc.tableId, recalc.colId, recalc.rowId
-      LIMIT 10000 -- Limit the number of cells to recalc at once.
-    `);
-
-    // Next a view that returns all cells that are needed for the next formula recalc.
-    this.db.update(`DROP VIEW IF EXISTS deps`);
-    this.db.update(`CREATE VIEW deps AS
-      SELECT g.rTable as tableId, g.rColumn as colId, g.rRow as rowId, g.value
-      FROM queue n
-      JOIN tgraph g ON g.lTable = n.tableId AND g.lColumn = n.colId AND g.lRow = n.rowId 
-    `);
   }
   @cached
   edges(): Edge[] {
@@ -349,9 +334,18 @@ export class DbGraph implements Graph {
       // Create dependency graph.
       this.db.update(`DROP VIEW IF EXISTS tgraph`);
       this.db.update(`CREATE VIEW tgraph AS ${query.toString() || EMPTY_GRAPH}`);
+      // Create listener graph (from changed cells).
       query = listenerGraph(edges);
       this.db.update(`DROP VIEW IF EXISTS lgraph`);
       this.db.update(`CREATE VIEW lgraph AS ${query.toString() || EMPTY_LGRAPH}`);
+      // Create a dependency graph (for all cells that we need to invalidate a formula)
+      query = depsGraph(edges);
+      this.db.update(`DROP VIEW IF EXISTS dgraph`);
+      this.db.update(`CREATE VIEW dgraph AS ${query.toString() || EMPTY_LGRAPH}`);
+      // Create a query for all listeners of added cells to the recalc table.
+      query = listenersOfAdded(edges);
+      this.db.update(`DROP VIEW IF EXISTS agraph`);
+      this.db.update(`CREATE VIEW agraph AS ${query.toString() || EMPTY_LGRAPH}`);
       query = orderGraph(edges);
       // Create order graph.
       this.db.update(`DROP VIEW IF EXISTS ograph`);
@@ -362,3 +356,4 @@ export class DbGraph implements Graph {
 
 const EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow FROM (SELECT 1 WHERE 0)';
 const EMPTY_LGRAPH = 'SELECT 1 as tableId, 1 as colId, 1 as rowId FROM (SELECT 1 WHERE 0)';
+const EMPTY_DGRAPH = 'SELECT 1 as tableId, 1 as colId, 1 as rowId, 1 as value FROM (SELECT 1 WHERE 0)';

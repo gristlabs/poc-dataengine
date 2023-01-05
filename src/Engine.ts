@@ -124,9 +124,6 @@ export class Engine {
       }
       const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
       console.log("Query length: " + length);
-      if (length < 2000000 && length > 1000000) {
-        break;
-      }
     }
   }
 
@@ -153,7 +150,7 @@ export class Engine {
     // Create a new scope.
     this.scope = new Scope();
     // Load all cells that are needed for formulas that are ready to be calculated.
-    const deps = this.db.rawQuery(`SELECT * FROM deps`);
+    const deps = this.db.rawQuery(`SELECT * FROM dgraph`);
     // Load all the edges we know about and inform the scope that we have loaded data for them.
     const resolved = this.graph.edges();
     for (const row of deps) {
@@ -191,6 +188,11 @@ export class Engine {
   @measureTime
   public invalidate() {
     this.db.tran(() => {
+      this.db.rawUpdate(`
+        UPDATE recalc
+          SET state = 'invalidated'
+        WHERE state IN ('inprogress')
+      `);
       // Put all listeners in the recalc table with status added.
       // For those that are already there, set status invalidated.
       this.invalidateListeners();
@@ -209,7 +211,7 @@ export class Engine {
     this.db.rawUpdate(`
       UPDATE recalc
         SET state = 'invalidated'
-      WHERE state IN ('updated', 'added')
+      WHERE state IN ('updated', 'added', 'inprogress')
     `);
   }
 
@@ -218,14 +220,8 @@ export class Engine {
     this.db.rawUpdate(`
     UPDATE recalc as r
       SET indegree = r.indegree + 1
-    FROM ograph o 
-    -- Update only listeners of the added cells (not those that are already there)
-    JOIN recalc d ON o.rTable = d.tableId AND o.rColumn = d.colId AND o.rRow = d.rowId and d.state = 'added'
-    WHERE
-      -- increment only invalidated cells (those that are already in the recalc table)
-      r.state = 'invalidated' AND
-      -- JOIN clause with ograph (order graph), we are updating listeners from the graph that are in recalc.
-      o.lTable = r.tableId AND o.lColumn = r.colId AND o.lRow = r.rowId
+    FROM agraph o
+    WHERE o.tableId = r.tableId AND o.colId = r.colId AND o.rowId = r.rowId
     `);
   }
 
@@ -254,14 +250,20 @@ export class Engine {
     `);
   }
 
-  @measureTime
   private getNextCells() {
-    // Getting next cells is easy, just query the queue. It filters recalc by indegree = 0
-    // and limits the number of cells to recalculate at once. It also sorts them so that we have
-    // some determinism (for debugging primarily).
-    const result = this.db.query(`select tableId, colId, rowId from queue`)
-      .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);
-    return result;
+    this.markNextCells();
+    return this.fetchNextCells();
+  }
+  
+  @measureTime
+  private fetchNextCells() {
+    return this.db.query(`select tableId, colId, rowId from recalc where state = 'inprogress' order by tableId, colId, rowId`)
+      .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);;
+  }
+
+  @measureTime
+  private markNextCells() {
+    this.db.update(`UPDATE recalc SET state = 'inprogress' WHERE indegree = 0 LIMIT 4000`);
   }
 
   @measureTime

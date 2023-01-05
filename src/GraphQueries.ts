@@ -88,6 +88,10 @@ export function listenerGraph(edges: Edge[]) {
   return new UnionAll(...edges.filter(e => e.relation !== '*').map(listenerEdge));
 }
 
+export function depsGraph(edges: Edge[]) {
+  return new UnionAll(...edges.filter(e => e.relation !== '*').map(depsEdge));
+}
+
 export function orderGraph(edges: Edge[]) {
   return new UnionAll(...edges.map(orderEdge));
 }
@@ -352,6 +356,197 @@ function orderEdge(edge: Edge) {
     new Constant(rightTable, 'rTable'),
     new Constant(rightColumn, 'rColumn'),
     new ColumnAlias(`${rightAlias}.id`, 'rRow'),
+  );
+  // And create a query.
+  const query = from.pipe(where).pipe(select);
+  return query;
+}
+
+function depsEdge(edge: Edge) {
+  const left = edge.listener;
+  const right = edge.column;
+  const rel = edge.relation;
+  const leftTable = left[0];
+  const leftColumn = left[1];
+  const rightTable = right[0];
+  const rightColumn = right[1];
+
+  const froms: From[] = [];
+  const wheres: Where[] = [];
+  // First add left and right tables.
+  let aliasCount = 0;
+  froms.push(new From(leftTable, `T${aliasCount++}`));
+  froms.push(new From(rightTable, `T${aliasCount++}`));
+  froms.push(new From('recalc'));
+
+  const leftAlias = `T${aliasCount - 2}`;
+  const rightAlias = `T${aliasCount - 1}`;
+
+  // Now lets filter relations.
+  let current: Expression = rel;
+  let lastAlias = rightAlias;
+  let lastColumn = 'id';
+
+  while (true) {
+    if (current === 'n') {
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${leftAlias}.id`)
+      ));
+      break;
+    } else if (isCellExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.${current[1]}`)
+      ));
+      current = current[2];
+      lastAlias = alias;
+      lastColumn = 'id';
+    } else if (isFilterExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.id`)
+      ));
+      lastAlias = alias;
+      lastColumn = current[1];
+      current = current[2];
+    } else {
+      throw new Error("Unknown expression");
+    }
+  }
+
+  // Now lets create a query.
+  // First we need to merge wheres.
+  const where = Where.merge(...wheres, new Where(
+    // Filter everything by the recalc rows.
+    new Equals('recalc.tableId', new Constant(leftTable)),
+    new Equals('recalc.colId', new Constant(leftColumn)),
+    new Equals('recalc.rowId', `${leftAlias}.id`),
+    new Equals('recalc.state', new Constant('inprogress')),
+  ));
+  // Now we need to merge froms.
+  const from = From.merge(...froms);
+  // Now lets generate Select.
+  const select = new Select(
+    new Constant(rightTable, 'tableId'),
+    new Constant(rightColumn, 'colId'),
+    new ColumnAlias(`${rightAlias}.id`, 'rowId'),
+    new ColumnAlias(`${rightAlias}.${rightColumn}`, 'value'),
+  );
+
+  // and create a query.
+  const query = from.pipe(where).pipe(select);
+  return query;
+}
+
+export function listenersOfAdded(edges: Edge[]) {
+  return new UnionAll(...edges.map(listenersOfAddedEdge));
+}
+
+function listenersOfAddedEdge(edge: Edge) {
+  const left = edge.listener;
+  const right = edge.column;
+  const rel = edge.relation;
+  const leftTable = left[0];
+  const leftColumn = left[1];
+  const rightTable = right[0];
+  const rightColumn = right[1];
+
+  // Order only relation. Just return a cartesian product of things that
+  // depends on each other in the recalc table.
+  if (edge.relation === '*') {
+    const from = From.merge(new From('recalc', 'leftRecalc'), new From('recalc', 'rightRecalc'));
+    const select = new Select(
+      new Constant(leftTable, 'tableId'),
+      new Constant(leftColumn, 'colId'),
+      new ColumnAlias(`leftRecalc.rowId`, 'rowId'),
+    );
+    const where = Where.merge(new Where(
+      new Equals(new Constant(`${leftColumn}`), `leftRecalc.colId`),
+      new Equals(new Constant(`${leftTable}`), `leftRecalc.tableId`),
+      // And right.
+      new Equals(new Constant(`${rightColumn}`), `rightRecalc.colId`),
+      new Equals(new Constant(`${rightTable}`), `rightRecalc.tableId`),
+      new Equals(`rightRecalc.state`, new Constant('added')),
+      new Equals(`leftRecalc.state`, new Constant('invalidated')),
+    ));
+    const query = from.pipe(where).pipe(select);
+    return query;
+  }
+
+  const froms: From[] = [];
+  const wheres: Where[] = [];
+  // First add left and right tables.
+  let aliasCount = 0;
+  froms.push(new From(leftTable, `T${aliasCount++}`));
+  froms.push(new From(rightTable, `T${aliasCount++}`));
+
+  const leftAlias = `T${aliasCount - 2}`;
+  const rightAlias = `T${aliasCount - 1}`;
+
+  // Now lets filter relations.
+  let current: Expression = rel;
+  let lastAlias = rightAlias;
+  let lastColumn = 'id';
+
+  while (true) {
+    if (current === 'n') {
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${leftAlias}.id`)
+      ));
+      break;
+    } else if (isCellExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.${current[1]}`)
+      ));
+      current = current[2];
+      lastAlias = alias;
+      lastColumn = 'id';
+    } else if (isFilterExp(current)) {
+      // Add this table to froms with an alias.
+      const alias = `T${aliasCount++}`;
+      froms.push(new From(current[0], alias));
+      // And filter last table by the column.
+      wheres.push(new Where(
+        new Equals(`${lastAlias}.${lastColumn}`, `${alias}.id`)
+      ));
+      lastAlias = alias;
+      lastColumn = current[1];
+      current = current[2];
+    } else {
+      throw new Error("Unknown expression");
+    }
+  }
+
+  // Now lets create a query.
+  // First we need to merge froms.
+  const from = From.merge(...froms, new From('recalc', 'leftRecalc'), new From('recalc', 'rightRecalc'));
+  // Then we need to merge wheres.
+  const where = Where.merge(...wheres, new Where(
+    new Equals(new Constant(`${leftColumn}`), `leftRecalc.colId`),
+    new Equals(new Constant(`${leftTable}`), `leftRecalc.tableId`),
+    new Equals(`${leftAlias}.id`, `leftRecalc.rowId`),
+    // And right.
+    new Equals(new Constant(`${rightColumn}`), `rightRecalc.colId`),
+    new Equals(new Constant(`${rightTable}`), `rightRecalc.tableId`),
+    new Equals(`${rightAlias}.id`, `rightRecalc.rowId`),
+    new Equals(`leftRecalc.state`, new Constant('invalidated')),
+    new Equals(`rightRecalc.state`, new Constant('added')),
+  ));
+  // Now lets generate Select.
+  const select = new Select(
+    new Constant(leftTable, 'tableId'),
+    new Constant(leftColumn, 'colId'),
+    new ColumnAlias(`${leftAlias}.id`, 'rowId'),
   );
   // And create a query.
   const query = from.pipe(where).pipe(select);
