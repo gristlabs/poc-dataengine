@@ -4,7 +4,7 @@ import {Engine} from './Engine';
 import {from} from 'fromit';
 
 // Number of records to add.
-const count = process.argv[2] ? eval(process.argv[2]) :  1_000_000;
+const count = process.argv[2] ? eval(process.argv[2]) : 1_000_000;
 
 function taxSchema(engine: Engine) {
   engine.apply([
@@ -20,14 +20,15 @@ console.log(`Process pid: ${process.pid}`);
 const db = new SqlDatabase("sample.db");
 const engine = new Engine(db);
 taxSchema(engine);
-const start = Date.now();
 console.log('count', count);
-engine.apply(['BulkAddRecord', 'Orders',
+engine.rawActions(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),
   {
     Price: from(count).map(() => 2).toArray(),
     Rate: from(count).map(() => 1).toArray()
   }]);
+const start = Date.now();
+engine.recalculate();
 db.close();
 console.log(`Time: ${Date.now() - start}ms`);
 console.log(`Time: ${(Date.now() - start) / 1000}s`);

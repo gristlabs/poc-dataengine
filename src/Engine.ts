@@ -45,54 +45,60 @@ export class Engine {
 
   public apply(actions: Action | Action[]) {
     this.log = [];
-    this.db.tran(() => {
-      this.rawActions(actions);
-      this.recalculate();
-    });
-    // this.rawActions(actions);
-    // this.recalculate();
+    this.rawActions(actions);
+    this.recalculate();
     return this.log;
   }
 
   public rawActions(actions: Action | Action[]) {
-    let actionList: Action[] = [];
-    if (!Array.isArray(actions[0]) && actions.length) {
-      actionList = [actions as Action];
-    } else {
-      actionList = actions as Action[];
-    }
-    for (const action of actionList) {
-      const actionName = action[0];
-      let rows: any = null;
-      if (actionName in this) {
-        rows = (this as any)[action[0]](action);
+    this.db.tran(() => {
+      let actionList: Action[] = [];
+      if (!Array.isArray(actions[0]) && actions.length) {
+        actionList = [actions as Action];
       } else {
-        rows = this.db.apply(action);
+        actionList = actions as Action[];
       }
-      if (actionName === 'AddRecord') {
-        const clone = [...action];
-        clone[2] = rows;
-        this.log.push(clone as any);
-      } else if (actionName === 'BulkAddRecord') {
-        const clone = [...action];
-        clone[2] = rows;
-        this.log.push(clone as any);
-      } else {
-        this.log.push(action);
+      for (const action of actionList) {
+        const actionName = action[0];
+        let rows: any = null;
+        if (actionName in this) {
+          rows = (this as any)[action[0]](action);
+        } else {
+          rows = this.db.apply(action);
+        }
+        if (actionName === 'AddRecord') {
+          const clone = [...action];
+          clone[2] = rows;
+          this.log.push(clone as any);
+        } else if (actionName === 'BulkAddRecord') {
+          const clone = [...action];
+          clone[2] = rows;
+          this.log.push(clone as any);
+        } else {
+          this.log.push(action);
+        }
       }
-    }
+    });
   }
 
   @measureTime
   public recalculate() {
     // Buffer recalculated cells. We will remove them from the recalc table at the end of a batch.
-    const cells = new OrderedSet<Cell>();
-    start: while (true) {
-      // If we have some cells that were recalculated in the previous batch, remove them from the recalc table.
-      this.removeFromRecalc(cells);
+    while (this.recalculateBatch()) {
+      if (process.env.STATS) {
+        const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
+        console.log("Query length: " + length);
+      }
+    }
+  }
+
+  @measureTime
+  private recalculateBatch() {
+    let result = false
+    this.db.tran(() => {
+      const cells = new OrderedSet<Cell>();
       // First invalidate all the cells that are affected by the changes.
       this.invalidate();
-      cells.clear();
       // Now get all cells that don't have dependencies in recalc table.
       const nextCells = this.getNextCells();
       if (nextCells.length === 0) {
@@ -101,7 +107,8 @@ export class Engine {
         if (recalcCount > 0) {
           throw new Error("Recalc table is not empty");
         }
-        break;
+        result = false;
+        return;
       }
       // Next the scope (with all the dependencies) for all cells read. This method checks internally
       // what cells were read.
@@ -112,21 +119,24 @@ export class Engine {
         const result = this.recalculateCell(cell);
         // If we have a new dependency, restart the batch as the graph was changed.
         if (result === 'retry') {
-          continue start;
+          break;
         }
         // We don't have dependencies, so we can update the cell. We don't need to invalidate
         // its listener just yet.
         this.db.apply(result as UpdateRecord);
-        this.log.push(result);
+        if (!process.env.STATS) {
+          // Save this message as result only in normal flow,
+          // for performance test we don't need it and it takes memory.
+          this.log.push(result);
+        }
         // We also don't need to remove this cell from the recalc table just yet.
         cells.add(cell);
       }
-
-      if (process.env.STATS) {
-        const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
-        console.log("Query length: " + length);
-      }
-    }
+      // If we have some cells that were recalculated remove them from the recalc table.
+      this.removeFromRecalc(cells);
+      result = true;
+    });
+    return result;
   }
 
   private removeFromRecalc(cells: OrderedSet<Cell>) {
