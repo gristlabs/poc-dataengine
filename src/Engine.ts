@@ -1,4 +1,3 @@
-import {from} from 'fromit';
 import {DynamicRec as DynamicRow, Formula, Needs, Scope} from './Scope';
 import {DbGraph, SqlDatabase} from './SqlDatabase';
 import {
@@ -122,8 +121,11 @@ export class Engine {
         // We also don't need to remove this cell from the recalc table just yet.
         cells.add(cell);
       }
-      const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
-      console.log("Query length: " + length);
+
+      if (process.env.STATS) {
+        const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
+        console.log("Query length: " + length);
+      }
     }
   }
 
@@ -134,7 +136,7 @@ export class Engine {
         this.db.update(`
         UPDATE recalc
           SET indegree = max(0, indegree - 1)
-        FROM ograph o 
+        FROM order_graph o 
         WHERE o.lTable = recalc.tableId AND o.lColumn = recalc.colId AND o.lRow = recalc.rowId
         AND o.rTable = ? AND o.rColumn = ? AND o.rRow = ?
       `, cell);
@@ -150,7 +152,7 @@ export class Engine {
     // Create a new scope.
     this.scope = new Scope();
     // Load all cells that are needed for formulas that are ready to be calculated.
-    const deps = this.db.rawQuery(`SELECT * FROM dgraph`);
+    const deps = this.db.rawQuery(`SELECT * FROM dependencies`);
     // Load all the edges we know about and inform the scope that we have loaded data for them.
     const resolved = this.graph.edges();
     for (const row of deps) {
@@ -188,6 +190,7 @@ export class Engine {
   @measureTime
   public invalidate() {
     this.db.tran(() => {
+      // Clear any inprogress cells, as we might see some new dependencies.
       this.db.rawUpdate(`
         UPDATE recalc
           SET state = 'invalidated'
@@ -195,19 +198,24 @@ export class Engine {
       `);
       // Put all listeners in the recalc table with status added.
       // For those that are already there, set status invalidated.
-      this.invalidateListeners();
+      this.addListeners();
       // Calculate indegree of all added cells.
       this.calculateIndegree();
       // Increment indegree for all listeners.
       this.incrementInDegree();
-      this.updateStatuses();
+      this.clearFlags();
       // Clear changes.
       this.db.clear();
     });
   }
 
   @measureTime
-  private updateStatuses() {
+  private clearFlags() {
+    // We have some flags associated with cells that we need to clear.
+    // Cells just added to recalc table have added state (changed to invalidated after the `invalidate` phase).
+    // Cells that are changing graph (are reporting new dependencies) are marked as updated. (again cleared at the end)
+    // Cells currently in progress have inprogress state.
+    // All other are just invalidated.
     this.db.rawUpdate(`
       UPDATE recalc
         SET state = 'invalidated'
@@ -220,17 +228,18 @@ export class Engine {
     this.db.rawUpdate(`
     UPDATE recalc as r
       SET indegree = r.indegree + 1
-    FROM agraph o
+    FROM invalidated_from_recalc o -- it filters by 'added' status in the recalc table internally.
     WHERE o.tableId = r.tableId AND o.colId = r.colId AND o.rowId = r.rowId
     `);
   }
 
   @measureTime
   private calculateIndegree() {
+    // This for now works very well (but it should have the order_graph inlined, which will perform better).
     this.db.rawUpdate(`
       UPDATE recalc as r
       SET indegree = (
-        SELECT COUNT(*) FROM (SELECT distinct d.* from ograph o
+        SELECT COUNT(*) FROM (SELECT distinct d.* from order_graph o
         JOIN recalc d ON d.tableId = o.rTable AND d.colId = o.rColumn AND d.rowId = o.rRow
         WHERE o.lTable = r.tableId AND o.lColumn = r.colId AND o.lRow = r.rowId)
       )
@@ -239,12 +248,12 @@ export class Engine {
   }
 
   @measureTime
-  private invalidateListeners() {
+  private addListeners() {
     this.db.rawUpdate(`
       -- Insert all listeners of the changed cells to the recalc (if they are not already there).
       INSERT INTO recalc (tableId, colId, rowId, state)
       SELECT DISTINCT tableId, colId, rowId, 'added' 
-      FROM lgraph WHERE true
+      FROM invalidated WHERE true -- WHERE true is needed for this clause to work.
       ON CONFLICT (tableId, colId, rowId) DO UPDATE
         SET state = 'invalidated'
     `);
@@ -254,15 +263,19 @@ export class Engine {
     this.markNextCells();
     return this.fetchNextCells();
   }
-  
+
   @measureTime
   private fetchNextCells() {
+    // Tha index used here is is sorted.
     return this.db.query(`select tableId, colId, rowId from recalc where state = 'inprogress' order by tableId, colId, rowId`)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);;
   }
 
   @measureTime
   private markNextCells() {
+    // This number is the only tricky part here, the more cells we take at once, the faster it goes.
+    // But this shouldn't matter this much, probably there is still some UNION filter issue I haven't found.
+    // We could also cache the some calls to dependency view, and use much smaller number here.
     this.db.update(`UPDATE recalc SET state = 'inprogress' WHERE indegree = 0 LIMIT 4000`);
   }
 

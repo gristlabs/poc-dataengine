@@ -6,7 +6,7 @@ import {cached, IDictionary, log, measureTime, RefLike} from './utils';
 import {IDatabase} from './Database';
 import {OutEdge, Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {depsGraph, listenerGraph, listenersOfAdded, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
+import {depsGraph as depsQuery, listenerGraph as invalidatedQuery, listenersOfAdded as invalidatedRecalcQuery, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -279,13 +279,14 @@ export class DbGraph implements Graph {
       , PRIMARY KEY(lTable, lColumn, rTable, rColumn, relation, type))`;
     db.update(query);
 
-    // Create empty graphs, first a trigger graph.
-    this.db.update(`CREATE VIEW IF NOT EXISTS tgraph AS ${EMPTY_GRAPH}`);
-    this.db.update(`CREATE VIEW IF NOT EXISTS lgraph AS ${EMPTY_LGRAPH}`);
-    this.db.update(`CREATE VIEW IF NOT EXISTS agraph AS ${EMPTY_LGRAPH}`);
-    this.db.update(`CREATE VIEW IF NOT EXISTS dgraph AS ${EMPTY_DGRAPH}`);
-    // Then an order graph (graph only for ordering dependencies in the recalc table)
-    this.db.update(`CREATE VIEW IF NOT EXISTS ograph AS ${EMPTY_GRAPH}`);
+    // Create empty graphs, they will be regenerated each time we see something new.
+    this.db.update(`CREATE VIEW IF NOT EXISTS generic_graph AS ${EMPTY_GRAPH}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS order_graph AS ${EMPTY_GRAPH}`);
+
+    // Create empty queries, they will be regenerated each time we update graphs.
+    this.db.update(`CREATE VIEW IF NOT EXISTS invalidated AS ${EMPTY_LIST}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS invalidated_from_recalc AS ${EMPTY_LIST}`);
+    this.db.update(`CREATE VIEW IF NOT EXISTS dependencies AS ${EMPTY_LIST_AND_VALUE}`);
   }
   @cached
   edges(): Edge[] {
@@ -330,30 +331,40 @@ export class DbGraph implements Graph {
   public updateGraph() {
     const edges = this.edges();
     this.db.tran(() => {
+      // Create dependency graph, a generic query that shows which cells should be invalidated when other cells
+      // are updated. We won't be using this much as sqlite3 is not very good at filtering this view as it is
+      // using nested selects with UNION. Other engines are much better at this, and can properly use indexes.
+      // Instead of this we will prepare a dedicated queries with this graph inlined and filtered.
       let query = triggerGraph(edges);
-      // Create dependency graph.
-      this.db.update(`DROP VIEW IF EXISTS tgraph`);
-      this.db.update(`CREATE VIEW tgraph AS ${query.toString() || EMPTY_GRAPH}`);
-      // Create listener graph (from changed cells).
-      query = listenerGraph(edges);
-      this.db.update(`DROP VIEW IF EXISTS lgraph`);
-      this.db.update(`CREATE VIEW lgraph AS ${query.toString() || EMPTY_LGRAPH}`);
-      // Create a dependency graph (for all cells that we need to invalidate a formula)
-      query = depsGraph(edges);
-      this.db.update(`DROP VIEW IF EXISTS dgraph`);
-      this.db.update(`CREATE VIEW dgraph AS ${query.toString() || EMPTY_LGRAPH}`);
-      // Create a query for all listeners of added cells to the recalc table.
-      query = listenersOfAdded(edges);
-      this.db.update(`DROP VIEW IF EXISTS agraph`);
-      this.db.update(`CREATE VIEW agraph AS ${query.toString() || EMPTY_LGRAPH}`);
+      this.db.update(`DROP VIEW IF EXISTS generic_graph`);
+      this.db.update(`CREATE VIEW generic_graph AS ${query.toString() || EMPTY_GRAPH}`);
+
+      // Create another graph that is filtered by the recalc table and has order only dependencies.
       query = orderGraph(edges);
-      // Create order graph.
-      this.db.update(`DROP VIEW IF EXISTS ograph`);
-      this.db.update(`CREATE VIEW ograph AS ${query.toString() || EMPTY_GRAPH}`);
+      this.db.update(`DROP VIEW IF EXISTS order_graph`);
+      this.db.update(`CREATE VIEW order_graph AS ${query.toString() || EMPTY_GRAPH}`);
+
+      // Now create queries with those two graphs inlined, they could be written much simpler using those two graphs above.
+
+      // Create list of invalidated cells (cells that should be added to the recalc table based on the cells
+      // that were changed)
+      query = invalidatedQuery(edges);
+      this.db.update(`DROP VIEW IF EXISTS invalidated`);
+      this.db.update(`CREATE VIEW invalidated AS ${query.toString() || EMPTY_LIST}`);
+
+      // Create a dependencies list (all cells that are needed to recalculate all cells that are in progress)
+      query = depsQuery(edges);
+      this.db.update(`DROP VIEW IF EXISTS dependencies`);
+      this.db.update(`CREATE VIEW dependencies AS ${query.toString() || EMPTY_LIST_AND_VALUE}`);
+
+      // Create a query for all listeners of added cells to the recalc table.
+      query = invalidatedRecalcQuery(edges);
+      this.db.update(`DROP VIEW IF EXISTS invalidated_from_recalc`);
+      this.db.update(`CREATE VIEW invalidated_from_recalc AS ${query.toString() || EMPTY_LIST}`);
     });
   }
 }
 
 const EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow FROM (SELECT 1 WHERE 0)';
-const EMPTY_LGRAPH = 'SELECT 1 as tableId, 1 as colId, 1 as rowId FROM (SELECT 1 WHERE 0)';
-const EMPTY_DGRAPH = 'SELECT 1 as tableId, 1 as colId, 1 as rowId, 1 as value FROM (SELECT 1 WHERE 0)';
+const EMPTY_LIST = 'SELECT 1 as tableId, 1 as colId, 1 as rowId FROM (SELECT 1 WHERE 0)';
+const EMPTY_LIST_AND_VALUE = 'SELECT 1 as tableId, 1 as colId, 1 as rowId, 1 as value FROM (SELECT 1 WHERE 0)';

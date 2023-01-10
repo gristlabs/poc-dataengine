@@ -49,7 +49,7 @@ test("simple expression works", () => {
   db.apply(['AddRecord', 'T', null, {A: 1, B: 2}]);
 
   // Lets see if it works.
-  const deps = db.query(`SELECT * FROM tgraph`);
+  const deps = db.query(`SELECT * FROM generic_graph`);
   expect(deps).toEqual([ { lColumn: 'S',
   lRow: 1,
   lTable: 'T',

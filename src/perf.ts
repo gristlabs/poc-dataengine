@@ -3,6 +3,9 @@ import {printStats} from './utils';
 import {Engine} from './Engine';
 import {from} from 'fromit';
 
+// Number of records to add.
+const count = process.argv[2] ? eval(process.argv[2]) :  1_000_000;
+
 function taxSchema(engine: Engine) {
   engine.apply([
     ['AddTable', 'Orders'],
@@ -12,13 +15,12 @@ function taxSchema(engine: Engine) {
   ]);
 }
 
-// Measure time of this program.
+console.log(`Process pid: ${process.pid}`);
 
-const start = Date.now();
-const db = new SqlDatabase();
+const db = new SqlDatabase("sample.db");
 const engine = new Engine(db);
 taxSchema(engine);
-const count = 100_000;
+const start = Date.now();
 console.log('count', count);
 engine.apply(['BulkAddRecord', 'Orders',
   from(count).map(() => null).toArray(),
