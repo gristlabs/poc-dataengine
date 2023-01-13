@@ -1,5 +1,5 @@
 import {Pipe} from './Queries';
-import BetterSqlite from 'better-sqlite3';
+import BetterSqlite, {Statement} from 'better-sqlite3';
 import {from} from 'fromit';
 import {Action, AddRecord, BulkAddRecord, BulkUpdateRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
 import {cached, IDictionary, log, measureTime, RefLike} from './utils';
@@ -102,9 +102,16 @@ export class SqlDatabase implements IDatabase {
     return result as Cell[];
   }
 
-  @cached
-  private create(query: string) {
-    return this._sql.prepare(query);
+  private _map: Map<string, Statement> = new Map();
+  @measureTime
+  private create(query: string): Statement {
+    const prev = this._map.get(query);
+    if (prev) {
+      return prev;
+    }
+    const stmt = this._sql.prepare(query);
+    this._map.set(query, stmt);
+    return stmt;
   }
 
   @measureTime
@@ -181,7 +188,7 @@ export class SqlDatabase implements IDatabase {
     const intStmtSql = `INSERT INTO ${tableId} (${colIds.map(x => x + ", ").join('')} id) VALUES (${colIds.map(x => '?, ').join('')}?)`;
     const insStmt = this.create(intStmtSql);
     const changeStmt = this.create(`INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)`);
-    this._sql.transaction(() => {
+    this.tran(() => {
       for (let i = 0; i < rowIds.length; i++) {
         const rowId = rowIds[i];
         insStmt.run(...colIds.map(colId => columns[colId][i]), rowId);
@@ -190,14 +197,24 @@ export class SqlDatabase implements IDatabase {
         }
         changeStmt.run(tableId, 'id', rowId);
       }
-    })();
+    });
     return rowIds;
   }
 
-  public tran(action: () => void) {
-    this._sql.transaction(action)();
-  }
+  private _inTransaction = false;
 
+  public tran(action: () => void) {
+    if (!this._inTransaction) {
+      this._inTransaction = true;
+      try {
+        this._sql.transaction(action)();
+      } finally {
+        this._inTransaction = false;
+      }
+    } else {
+      action();
+    }
+  }
 
   @measureTime
   private makeChange(cell: Cell) {
@@ -211,9 +228,9 @@ export class SqlDatabase implements IDatabase {
     const rowId = action[2];
     const values = action[3];
     const colIds = Object.keys(values);
-    const prevStmt = this.create("SELECT * FROM " + tableId + " WHERE id = ?");
+    const prevStmt = this.create("SELECT " + colIds.join(", ") +" FROM " + tableId + " WHERE id = ?");
     const upStmt = this.create("UPDATE " + tableId + " SET " + colIds.map(c => c + " = ?").join(", ") + " WHERE id = ?");
-    this._sql.transaction(() => {
+    this.tran(() => {
       const record = prevStmt.get(rowId);
       // Make the update in database.
       upStmt.run(...colIds.map(colName => values[colName]), rowId);
@@ -223,7 +240,7 @@ export class SqlDatabase implements IDatabase {
           this.makeChange([tableId, colId, rowId]);
         }
       }
-    })();
+    });
   }
 
   @measureTime
@@ -231,7 +248,7 @@ export class SqlDatabase implements IDatabase {
     const tableId = action[1];
     const rows = action[2]!;
     const values = action[3];
-    this._sql.transaction(() => {
+    this.tran(() => {
       const previousList = from(this._sql.prepare("SELECT * FROM " + tableId + " WHERE id IN (?)").all(rows)).lookup(x => x.id as number);
       const colNames = Object.keys(values);
       const sql = "UPDATE " + tableId + " SET " + colNames.map(colName => colName + " = ?").join(", ") + " WHERE id = ?";
@@ -245,7 +262,7 @@ export class SqlDatabase implements IDatabase {
           }
         }
       }
-    })();
+    });
     return rows;
   }
 

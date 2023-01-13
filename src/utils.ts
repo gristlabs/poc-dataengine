@@ -220,6 +220,16 @@ export function printStats() {
   // }
 }
 
+export function stopper(name: string) {
+  const start = Date.now();
+  return () => {
+    const ms = Date.now() - start;
+    const s = ms / 1000;
+    const m = s / 60;
+    console.log(`${name} took ${ms}ms ${s}s ${m}m`);
+  };
+}
+
 
 export function cached(target: any, propertyKey: string, descriptor: PropertyDescriptor) {
   const method = descriptor.value;
@@ -228,7 +238,14 @@ export function cached(target: any, propertyKey: string, descriptor: PropertyDes
       this[`${propertyKey}_cache`] = new Map();
     }
     const cache = this[`${propertyKey}_cache`];
-    const key = JSON.stringify(args);
+    let key: string;
+    if (args.length === 1 && typeof args[0] !== 'object') {
+      key = args[0];
+    } else if (args.length === 0) {
+      key = '';
+    } else {
+      key = JSON.stringify(args);
+    }
     if (!cache.has(key)) {
       cache.set(key, method.apply(this, args));
     }
