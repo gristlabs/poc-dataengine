@@ -112,10 +112,11 @@ export class Engine {
       }
       // Next the scope (with all the dependencies) for all cells read. This method checks internally
       // what cells were read.
-      this.scope = this.fillScope();
+      this.prepareScope();
 
       // Now recalculate them together with all their dependencies.
       for (const cell of nextCells) {
+        this.fillScope(cell);
         const result = this.recalculateCell(cell);
         // If we have a new dependency, restart the batch as the graph was changed.
         if (result === 'retry') {
@@ -142,34 +143,17 @@ export class Engine {
   private removeFromRecalc(cells: OrderedSet<Cell>) {
     this.db.tran(() => {
       for (const cell of cells) {
-        // Decrease indegree of all listeners.
-        this.db.update(`
-        UPDATE recalc
-          SET indegree = max(0, indegree - 1)
-        FROM order_graph o 
-        WHERE o.lTable = recalc.tableId AND o.lColumn = recalc.colId AND o.lRow = recalc.rowId
-        AND o.rTable = ? AND o.rColumn = ? AND o.rRow = ?
-      `, cell);
-      }
-      for (const cell of cells) {
         this.db.update('DELETE FROM recalc WHERE tableId = ? AND colId = ? AND rowId = ?', cell);
       }
     });
   }
 
   @measureTime
-  private fillScope() {
+  private prepareScope() {
     // Create a new scope.
     this.scope = new Scope();
-    // Load all cells that are needed for formulas that are ready to be calculated.
-    const deps = this.db.rawQuery(`SELECT * FROM dependencies`);
     // Load all the edges we know about and inform the scope that we have loaded data for them.
     const resolved = this.graph.edges();
-    for (const row of deps) {
-      const dependency: Cell = [row.tableId, row.colId, row.rowId];
-      const value = row.value;
-      this.scope.data.set(dependency, value);
-    }
     for (const row of resolved) {
       const listenerColumn = row.listener;
       const dependencyColumn = row.column;
@@ -177,6 +161,25 @@ export class Engine {
       this.scope.resolved.add([listenerColumn, CellExp(...dependencyColumn, relation)]);
     }
     return this.scope;
+  }
+
+  @measureTime
+  private fillScope(cell: Cell) {
+    // Load all cells that are needed for formulas that are ready to be calculated.
+    const deps = this.db.rawQuery(`
+      SELECT DISTINCT
+        t.rTable as tableId,
+        t.rColumn as colId,
+        t.rRow as rowId,
+        t.value 
+      from generic_graph t
+      where t.lTable = ? AND t.lColumn = ? AND t.lRow = ?
+    `, ...cell);
+    for (const row of deps) {
+      const dependency: Cell = [row.tableId, row.colId, row.rowId];
+      const value = row.value;
+      this.scope.data.set(dependency, value);
+    }
   }
 
   @measureTime
@@ -188,8 +191,6 @@ export class Engine {
       const dependency: Column = Column(...result.cell);
       const relation = result.cell[2];
       this.graph.addTriggerDep(listener, dependency, relation);
-      // We have new deps for this cell, update it in recalc so that it will have its indegree calculated.
-      this.db.update(`UPDATE recalc set state = 'updated' where tableId = ? and colId = ? and rowId = ?`, formulaCell);
       return 'retry';
     } else {
       const action: UpdateRecord = ['UpdateRecord', formulaCell[0], formulaCell[2], {[formulaCell[1]]: result}];
@@ -200,94 +201,40 @@ export class Engine {
   @measureTime
   public invalidate() {
     this.db.tran(() => {
-      // Clear any inprogress cells, as we might see some new dependencies.
-      this.db.rawUpdate(`
-        UPDATE recalc
-          SET state = 'invalidated'
-        WHERE state IN ('inprogress')
-      `);
-      // Put all listeners in the recalc table with status added.
-      // For those that are already there, set status invalidated.
       this.addListeners();
-      // Calculate indegree of all added cells.
-      this.calculateIndegree();
-      // Increment indegree for all listeners.
-      this.incrementInDegree();
-      this.clearFlags();
       // Clear changes.
       this.db.clear();
     });
   }
 
   @measureTime
-  private clearFlags() {
-    // We have some flags associated with cells that we need to clear.
-    // Cells just added to recalc table have added state (changed to invalidated after the `invalidate` phase).
-    // Cells that are changing graph (are reporting new dependencies) are marked as updated. (again cleared at the end)
-    // Cells currently in progress have inprogress state.
-    // All other are just invalidated.
-    this.db.rawUpdate(`
-      UPDATE recalc
-        SET state = 'invalidated'
-      WHERE state IN ('updated', 'added', 'inprogress')
-    `);
-  }
-
-  @measureTime
-  private incrementInDegree() {
-    this.db.rawUpdate(`
-    UPDATE recalc as r
-      SET indegree = r.indegree + 1
-    FROM invalidated_from_recalc o -- it filters by 'added' status in the recalc table internally.
-    WHERE o.tableId = r.tableId AND o.colId = r.colId AND o.rowId = r.rowId
-    `);
-  }
-
-  @measureTime
-  private calculateIndegree() {
-    // This for now works very well (but it should have the order_graph inlined, which will perform better).
-    this.db.rawUpdate(`
-      UPDATE recalc as r
-      SET indegree = (
-        SELECT COUNT(*) FROM (SELECT distinct d.* from order_graph o
-        JOIN recalc d ON d.tableId = o.rTable AND d.colId = o.rColumn AND d.rowId = o.rRow
-        WHERE o.lTable = r.tableId AND o.lColumn = r.colId AND o.lRow = r.rowId)
-      )
-      WHERE state in ('updated', 'added')
-      `);
-  }
-
-  @measureTime
   private addListeners() {
     this.db.rawUpdate(`
-      -- Insert all listeners of the changed cells to the recalc (if they are not already there).
-      INSERT INTO recalc (tableId, colId, rowId, state)
-      SELECT DISTINCT tableId, colId, rowId, 'added' 
-      FROM invalidated WHERE true -- WHERE true is needed for this clause to work.
-      ON CONFLICT (tableId, colId, rowId) DO UPDATE
-        SET state = 'invalidated'
+      INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+      SELECT tableId, colId, rowId
+      FROM invalidated
     `);
   }
 
   private getNextCells() {
-    this.markNextCells();
     return this.fetchNextCells();
   }
 
   @measureTime
   private fetchNextCells() {
     // Tha index used here is is sorted.
-    return this.db.query(`select tableId, colId, rowId from recalc where state = 'inprogress' order by tableId, colId, rowId`)
+    return this.db.query(`
+      select r1.tableId, r1.colId, r1.rowId from recalc r1
+      where not exists (
+        select 1 from recalc r2
+        join order_graph o on o.rTable = r2.tableId and o.rColumn = r2.colId and o.rRow = r2.rowId
+        where o.lTable = r1.tableId and o.lColumn = r1.colId and o.lRow = r1.rowId
+      )
+      limit 1000
+    `)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);;
   }
 
-  @measureTime
-  private markNextCells() {
-    // This number is the only tricky part here, the more cells we take at once, the faster it goes.
-    // But this shouldn't matter this much, probably there is still some UNION filter issue I haven't found.
-    // We could also cache the some calls to dependency view, and use much smaller number here.
-    this.db.update(`UPDATE recalc SET state = 'inprogress' WHERE indegree = 0 LIMIT 4000`);
-  }
 
   @measureTime
   private evaluateFormula(code: string, formulaCell: Cell) {

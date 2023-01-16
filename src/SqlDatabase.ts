@@ -204,6 +204,7 @@ export class SqlDatabase implements IDatabase {
   private _inTransaction = false;
 
   public tran(action: () => void) {
+    // return action();
     if (!this._inTransaction) {
       this._inTransaction = true;
       try {
