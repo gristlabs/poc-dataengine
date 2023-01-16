@@ -91,8 +91,9 @@ export class Dictionary<K, V> implements IDictionary<K, V> {
   }
 
   public set(key: K, value: V) {
-    this._values.set(ref(key), value);
-    this._keys.set(ref(key), key);
+    const _key = ref(key);
+    this._values.set(_key, value);
+    this._keys.set(_key, key);
   }
 
   public get(key: K): V | undefined
@@ -177,20 +178,30 @@ interface Stat {
   max: number;
   avg: number;
   args: string;
+  nodes: Map<string, Stat>;
 }
 
-const stats = new Map<string, Stat>();
+const root = new Map<string, Stat>();
 const reported = new Set<string>();
+
+const stack: Stat[] = [];
 
 export function measureTime(target: any, prop: string, descriptor: PropertyDescriptor) {
   if (!process.env.STATS) return descriptor;
   const original = descriptor.value;
   const name = target.constructor?.name;
   const key = `${name}.${prop}`;
-  descriptor.value = function (...args: any[]) {
-    const myStat = stats.get(key) || {count: 0, total: 0, min: -1, max: 0, avg: 0, args: ''};
+  descriptor.value = function(...args: any[]) {
+    const current = stack[stack.length - 1]?.nodes ?? root;
+    const myStat = current.get(key) || {count: 0, total: 0, min: -1, max: 0, avg: 0, args: '', nodes: new Map()};
     const start = Date.now();
-    const result = original.apply(this, args);
+    let result: any;
+    try {
+      stack.push(myStat);
+      result = original.apply(this, args);
+    } finally {
+      stack.pop();
+    }
     const end = Date.now();
     const took = end - start;
     if (took >= 100 && !reported.has(key)) {
@@ -203,16 +214,19 @@ export function measureTime(target: any, prop: string, descriptor: PropertyDescr
     myStat.max = Math.max(myStat.max, took);
     myStat.avg = myStat.total / myStat.count;
     // myStat.args = took === myStat.max ? JSON.stringify(args) : myStat.args;
-    stats.set(key, myStat);
+    current.set(key, myStat);
     return result;
   };
   return descriptor;
 }
 
-export function printStats() {
-  console.log('Stats:');
-  for (const [key, stat] of from(stats).orderBy(x => x[1].total).reverse()) {
-    console.log(`${key}: ${stat.count} calls, ${stat.total}ms total, ${stat.min}ms min, ${stat.max}ms max, ${stat.avg}ms avg`);
+export function printStats(nodes: Map<string, Stat> = root, indent = 0) {
+  let tabs = from(indent).map(x => '  ').join('');
+  for (const [key, stat] of from(nodes).orderBy(x => x[1].total).reverse()) {
+    console.log(`${tabs} ${key}: ${stat.total}ms total, ${stat.count} calls, ${stat.min}ms min, ${stat.max}ms max, ${stat.avg}ms avg`);
+    if (stat.nodes.size) {
+      printStats(stat.nodes, indent + 1);
+    }
   }
   // for (const [key, stat] of from(stats).orderBy(x => x[1].total).reverse()) {
   //   if (stat.args && stat.args.length < 200)
@@ -220,7 +234,7 @@ export function printStats() {
   // }
 }
 
-export function stopper(name: string) {
+export function stopper(name: string = 'Test') {
   const start = Date.now();
   return () => {
     const ms = Date.now() - start;
@@ -233,7 +247,7 @@ export function stopper(name: string) {
 
 export function cached(target: any, propertyKey: string, descriptor: PropertyDescriptor) {
   const method = descriptor.value;
-  descriptor.value = function(this: any,...args: any[]) {
+  descriptor.value = function(this: any, ...args: any[]) {
     if (!this[`${propertyKey}_cache`]) {
       this[`${propertyKey}_cache`] = new Map();
     }

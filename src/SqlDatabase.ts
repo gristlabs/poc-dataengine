@@ -1,12 +1,11 @@
-import {Pipe} from './Queries';
 import BetterSqlite, {Statement} from 'better-sqlite3';
 import {from} from 'fromit';
-import {Action, AddRecord, BulkAddRecord, BulkUpdateRecord, Cell, Column, Expression, RemoveRecord, TableData, UpdateRecord} from './types';
-import {cached, IDictionary, log, measureTime, RefLike} from './utils';
+import {Action, AddRecord, BulkAddRecord, BulkUpdateRecord, Cell, Column, RemoveRecord, TableData, UpdateRecord} from './types';
+import {cached, log, measureTime} from './utils';
 import {IDatabase} from './Database';
-import {OutEdge, Graph, Edge} from './Graph';
+import {Graph, Edge} from './Graph';
 import fs from "node:fs"
-import {depsGraph as depsQuery, listenerGraph as invalidatedQuery, listenersOfAdded as invalidatedRecalcQuery, orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
+import {orderGraph, triggerGraph as triggerGraph} from './GraphQueries';
 
 function del(file: string) {
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -34,24 +33,14 @@ export class SqlDatabase implements IDatabase {
   private init() {
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)").run();
     this._sql.prepare("CREATE TABLE IF NOT EXISTS _grist_Tables_column (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT DEFAULT NULL)").run();
-    this._sql.prepare("CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY AUTOINCREMENT, tableId TEXT, colId TEXT, rowId INTEGER)").run();
-    this._sql.prepare(`CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, state TEXT, indegree INTEGER,
-      PRIMARY KEY(tableId, colId, rowId)
-      )`).run();
+    this._sql.prepare("CREATE TABLE IF NOT EXISTS changes (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))").run();
+    this._sql.prepare(`CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))`).run();
     this._sql.prepare(`
-    CREATE UNIQUE INDEX IF NOT EXISTS "recalc_state" ON "recalc" (
-      "state",
+    CREATE INDEX IF NOT EXISTS "recalc_auto" ON "recalc" (
       "tableId"	ASC,
-      "colId"	ASC,
-      "rowId"	ASC
+      "colId"	ASC
     )
     `).run();
-    this._sql.prepare(`
-    CREATE INDEX IF NOT EXISTS "recalc_indegree" ON "recalc" (
-      "indegree"
-    );
-    `).run();
-
   }
 
   public addTable(tableId: string): void {
@@ -116,35 +105,13 @@ export class SqlDatabase implements IDatabase {
 
   @measureTime
   public query(query: string, ...args: any[]) {
-    try {
-      log(query);
-      return this.create(query).all(...args);
-    } catch (err) {
-      throw err;
-    }
-  }
-
-  // Same method as above, but for measuring performance of the two methods separately.
-  // Primarily used by methods that are measured themselves.
-  @measureTime
-  public rawQuery(query: string, ...args: any[]) {
-    try {
-      return this.create(query).all(...args);
-    } catch (err) {
-      throw err;
-    }
+    log(query);
+    return this.create(query).all(...args);
   }
 
   @measureTime
   public update(query: string, args: any[] = []) {
     log(query);
-    return this.create(query).run(args);
-  }
-
-  // Same method as above, but with different name to make it easier to measure
-  // performance of the two methods separately.
-  @measureTime
-  public rawUpdate(query: string, args: any[] = []) {
     return this.create(query).run(args);
   }
 
@@ -219,7 +186,7 @@ export class SqlDatabase implements IDatabase {
 
   @measureTime
   private makeChange(cell: Cell) {
-    this.create("INSERT INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
+    this.create("INSERT OR IGNORE INTO changes (tableId, colId, rowId) VALUES (?, ?, ?)").run(...cell);
   }
 
   @measureTime
@@ -229,7 +196,7 @@ export class SqlDatabase implements IDatabase {
     const rowId = action[2];
     const values = action[3];
     const colIds = Object.keys(values);
-    const prevStmt = this.create("SELECT " + colIds.join(", ") +" FROM " + tableId + " WHERE id = ?");
+    const prevStmt = this.create("SELECT " + colIds.join(", ") + " FROM " + tableId + " WHERE id = ?");
     const upStmt = this.create("UPDATE " + tableId + " SET " + colIds.map(c => c + " = ?").join(", ") + " WHERE id = ?");
     this.tran(() => {
       const record = prevStmt.get(rowId);
@@ -293,18 +260,13 @@ export class DbGraph implements Graph {
       rTable TEXT,
       rColumn TEXT,
       relation Text,
-      type TEXT DEFAULT 't'
-      , PRIMARY KEY(lTable, lColumn, rTable, rColumn, relation, type))`;
+      type TEXT DEFAULT 't',
+      PRIMARY KEY(lTable, lColumn, rTable, rColumn, relation, type))`;
     db.update(query);
 
     // Create empty graphs, they will be regenerated each time we see something new.
     this.db.update(`CREATE VIEW IF NOT EXISTS generic_graph AS ${EMPTY_GRAPH}`);
     this.db.update(`CREATE VIEW IF NOT EXISTS order_graph AS ${EMPTY_GRAPH}`);
-
-    // Create empty queries, they will be regenerated each time we update graphs.
-    this.db.update(`CREATE VIEW IF NOT EXISTS invalidated AS ${EMPTY_LIST}`);
-    this.db.update(`CREATE VIEW IF NOT EXISTS invalidated_from_recalc AS ${EMPTY_LIST}`);
-    this.db.update(`CREATE VIEW IF NOT EXISTS dependencies AS ${EMPTY_LIST_AND_VALUE}`);
   }
   @cached
   edges(): Edge[] {
@@ -350,9 +312,7 @@ export class DbGraph implements Graph {
     const edges = this.edges();
     this.db.tran(() => {
       // Create dependency graph, a generic query that shows which cells should be invalidated when other cells
-      // are updated. We won't be using this much as sqlite3 is not very good at filtering this view as it is
-      // using nested selects with UNION. Other engines are much better at this, and can properly use indexes.
-      // Instead of this we will prepare a dedicated queries with this graph inlined and filtered.
+      // are updated.
       let query = triggerGraph(edges);
       this.db.update(`DROP VIEW IF EXISTS generic_graph`);
       this.db.update(`CREATE VIEW generic_graph AS ${query.toString() || EMPTY_GRAPH}`);
@@ -361,28 +321,8 @@ export class DbGraph implements Graph {
       query = orderGraph(edges);
       this.db.update(`DROP VIEW IF EXISTS order_graph`);
       this.db.update(`CREATE VIEW order_graph AS ${query.toString() || EMPTY_GRAPH}`);
-
-      // Now create queries with those two graphs inlined, they could be written much simpler using those two graphs above.
-
-      // Create list of invalidated cells (cells that should be added to the recalc table based on the cells
-      // that were changed)
-      query = invalidatedQuery(edges);
-      this.db.update(`DROP VIEW IF EXISTS invalidated`);
-      this.db.update(`CREATE VIEW invalidated AS ${query.toString() || EMPTY_LIST}`);
-
-      // Create a dependencies list (all cells that are needed to recalculate all cells that are in progress)
-      query = depsQuery(edges);
-      this.db.update(`DROP VIEW IF EXISTS dependencies`);
-      this.db.update(`CREATE VIEW dependencies AS ${query.toString() || EMPTY_LIST_AND_VALUE}`);
-
-      // Create a query for all listeners of added cells to the recalc table.
-      query = invalidatedRecalcQuery(edges);
-      this.db.update(`DROP VIEW IF EXISTS invalidated_from_recalc`);
-      this.db.update(`CREATE VIEW invalidated_from_recalc AS ${query.toString() || EMPTY_LIST}`);
     });
   }
 }
 
 const EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow FROM (SELECT 1 WHERE 0)';
-const EMPTY_LIST = 'SELECT 1 as tableId, 1 as colId, 1 as rowId FROM (SELECT 1 WHERE 0)';
-const EMPTY_LIST_AND_VALUE = 'SELECT 1 as tableId, 1 as colId, 1 as rowId, 1 as value FROM (SELECT 1 WHERE 0)';

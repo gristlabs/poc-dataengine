@@ -1,5 +1,5 @@
 import {SqlDatabase} from './SqlDatabase';
-import {printStats} from './utils';
+import {printStats, stopper as start} from './utils';
 import {Engine} from './Engine';
 import {from} from 'fromit';
 
@@ -27,10 +27,8 @@ engine.rawActions(['BulkAddRecord', 'Orders',
     Price: from(count).map(() => 2).toArray(),
     Rate: from(count).map(() => 1).toArray()
   }]);
-const start = Date.now();
+const stop = start();
 engine.recalculate();
+stop();
 db.close();
-console.log(`Time: ${Date.now() - start}ms`);
-console.log(`Time: ${(Date.now() - start) / 1000}s`);
-console.log(`Time: ${(Date.now() - start) / 1000 / 60}m`);
 printStats();

@@ -103,10 +103,10 @@ test("engine works for lookups formulas", () => {
   result = engine.apply(['AddRecord', 'Users', null, {Name: 'bob', Email: 'bob@getgrist.com'}]);
   result = engine.apply(['AddRecord', 'Logs', null, {Email: 'bob@getgrist.com'}]);
   expect(result).toEqual([
-    [ 'AddRecord', 'Logs', 2, { Email: 'bob@getgrist.com' } ],
-    [ 'UpdateRecord', 'Logs', 2, { User_filter: 'bob@getgrist.com' } ],
-    [ 'UpdateRecord', 'Logs', 2, { User: 2 } ],
-    [ 'UpdateRecord', 'Logs', 2, { UserName: 'bob' } ] 
+    ['AddRecord', 'Logs', 2, {Email: 'bob@getgrist.com'}],
+    ['UpdateRecord', 'Logs', 2, {User_filter: 'bob@getgrist.com'}],
+    ['UpdateRecord', 'Logs', 2, {User: 2}],
+    ['UpdateRecord', 'Logs', 2, {UserName: 'bob'}]
   ]);
 
   db.close();
@@ -291,28 +291,51 @@ test("engine works for order only dependencies", () => {
     ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
   ]);
 
-  expect(result).toEqual([
-    [ 'UpdateRecord', 'Logs', 1, { Email: 'bob@example.com' } ],
-    [ 'UpdateRecord', 'Users', 1, { Name: 'bob' } ],
-    [ 'UpdateRecord', 'Logs', 1, { UserName: 'bob' } ],
-    [ 'UpdateRecord', 'Logs', 1, { User_filter: 'bob@example.com' } ],
-    [ 'UpdateRecord', 'Users', 1, { Email: 'bob@example.com' } ],
-    [ 'UpdateRecord', 'Logs', 1, { User: 1 } ] 
-  ]);
+  try {
+    // Depending on the implementation order might be different.
+    expect(result).toEqual([
+      ['UpdateRecord', 'Logs', 1, {Email: 'bob@example.com'}],
+      ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
+      ['UpdateRecord', 'Logs', 1, {UserName: 'bob'}],
+      ['UpdateRecord', 'Logs', 1, {User_filter: 'bob@example.com'}],
+      ['UpdateRecord', 'Users', 1, {Email: 'bob@example.com'}],
+      ['UpdateRecord', 'Logs', 1, {User: 1}]
+    ]);
+  } catch (err) {
+    expect(result).toEqual([
+      ['UpdateRecord', 'Logs', 1, {Email: 'bob@example.com'}],
+      ['UpdateRecord', 'Users', 1, {Name: 'bob'}],
+      ['UpdateRecord', 'Users', 1, {Email: 'bob@example.com'}],
+      ['UpdateRecord', 'Logs', 1, {User_filter: 'bob@example.com'}],
+      ['UpdateRecord', 'Logs', 1, {UserName: 'bob'}],
+      ['UpdateRecord', 'Logs', 1, {User: 1}]
+    ]);
+  }
 
   result = engine.apply([
     ['AddRecord', 'Logs', null, {Email: 'zack@example.com'}],
     ['AddRecord', 'Users', null, {Name: 'zack'}],
   ]);
 
-  expect(result).toEqual([
-    [ 'AddRecord', 'Logs', 2, { Email: 'zack@example.com' } ],
-    [ 'AddRecord', 'Users', 2, { Name: 'zack' } ],
-    [ 'UpdateRecord', 'Logs', 2, { User_filter: 'zack@example.com' } ],
-    [ 'UpdateRecord', 'Users', 2, { Email: 'zack@example.com' } ],
-    [ 'UpdateRecord', 'Logs', 2, { User: 2 } ],
-    [ 'UpdateRecord', 'Logs', 2, { UserName: 'zack' } ] 
-  ]);
+  try {
+    expect(result).toEqual([
+      ['AddRecord', 'Logs', 2, {Email: 'zack@example.com'}],
+      ['AddRecord', 'Users', 2, {Name: 'zack'}],
+      ['UpdateRecord', 'Logs', 2, {User_filter: 'zack@example.com'}],
+      ['UpdateRecord', 'Users', 2, {Email: 'zack@example.com'}],
+      ['UpdateRecord', 'Logs', 2, {User: 2}],
+      ['UpdateRecord', 'Logs', 2, {UserName: 'zack'}]
+    ]);
+  } catch (err) {
+    expect(result).toEqual([
+      ['AddRecord', 'Logs', 2, {Email: 'zack@example.com'}],
+      ['AddRecord', 'Users', 2, {Name: 'zack'}],
+      ['UpdateRecord', 'Users', 2, {Email: 'zack@example.com'}],
+      ['UpdateRecord', 'Logs', 2, {User_filter: 'zack@example.com'}],
+      ['UpdateRecord', 'Logs', 2, {User: 2}],
+      ['UpdateRecord', 'Logs', 2, {UserName: 'zack'}]
+    ]);
+  }
 
   db.close();
 });

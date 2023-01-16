@@ -82,12 +82,17 @@ export class Engine {
   }
 
   @measureTime
-  public recalculate() {
+  public recalculate(max = 0) {
+    let count = 0;
     // Buffer recalculated cells. We will remove them from the recalc table at the end of a batch.
     while (this.recalculateBatch()) {
       if (process.env.STATS) {
         const length = this.db.query("select count(*) as cnt from recalc")[0].cnt;
         console.log("Query length: " + length);
+      }
+      count++;
+      if (max > 0 && count >= max) {
+        break;
       }
     }
   }
@@ -166,8 +171,8 @@ export class Engine {
   @measureTime
   private fillScope(cell: Cell) {
     // Load all cells that are needed for formulas that are ready to be calculated.
-    const deps = this.db.rawQuery(`
-      SELECT DISTINCT
+    const deps = this.db.query(`
+      SELECT
         t.rTable as tableId,
         t.rColumn as colId,
         t.rRow as rowId,
@@ -209,10 +214,11 @@ export class Engine {
 
   @measureTime
   private addListeners() {
-    this.db.rawUpdate(`
+    this.db.update(`
       INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-      SELECT tableId, colId, rowId
-      FROM invalidated
+      SELECT lTable as tableId, lColumn as colId, lRow as rowId
+      FROM generic_graph
+      JOIN changes ON changes.tableId = generic_graph.rTable AND changes.colId = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
     `);
   }
 
@@ -230,7 +236,7 @@ export class Engine {
         join order_graph o on o.rTable = r2.tableId and o.rColumn = r2.colId and o.rRow = r2.rowId
         where o.lTable = r1.tableId and o.lColumn = r1.colId and o.lRow = r1.rowId
       )
-      limit 1000
+      limit 5000
     `)
       .map(({tableId, colId, rowId}) => [tableId, colId, rowId] as Cell);;
   }
