@@ -32,6 +32,9 @@ def generate_graphs(db: Database):
   db.update(f'DROP VIEW generic_graph')
   db.update(f'CREATE VIEW generic_graph AS {sql}')
 
+  # Make sure that it works.
+  db.query('SELECT * FROM generic_graph LIMIT 1').fetchone()
+
 
 def read_relation(rel):
   '''
@@ -76,9 +79,6 @@ def read_edges(list):
 def relation_filter(rel, multi: Set[Column], root: Edge):
   assert rel == 'n' or isinstance(rel, tuple)
   if rel == 'n':
-    lColumn = Column(root.lTable, root.lColumn)
-    if lColumn in multi:
-      return f'SELECT List.value FROM {root.rTable}, json_each({root.rColumn}) as List WHERE id = T1.id'
     return f'VALUES (T1.id)'
   else:
     lColumn = Column(rel[0], rel[1])

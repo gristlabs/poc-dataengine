@@ -1,5 +1,5 @@
 import json
-from typing import Any
+from typing import Any, List
 from common import DEBUG, Cell, Column, DirectEdge, DirectFilter, Edge, Exp, RelativeEdge
 from database import Database
 from graph import addEdge
@@ -59,7 +59,7 @@ class Scope:
     result = eval(formula, context)
 
     # If result is a rec, return its id
-    if isinstance(result, Rec):
+    if isinstance(result, (Rec, RecList)):
       result = result.id
 
     return ['UpdateRecord', cell.tableId, cell.rowId, {cell.colId: result}]
@@ -70,6 +70,34 @@ class UserTable:
     self.tableId = tableId
     self.scope = scope
     self.cell = scope.cell
+
+  def lookupRecords(self, **kwargs):
+    # For now we don't support all operation.
+    if len(kwargs) == 0:
+      return []
+
+    # Find the record that matches the lookup
+    sql = f"SELECT id FROM `{self.tableId}` WHERE "
+    sql += " AND ".join([f"`{k}` = ?" for k in kwargs])
+
+    # Get the rowId of the record that matches the lookup
+    rowIds = [x[0] for x in self.scope.db.query(sql, tuple(kwargs.values())).fetchall()]
+
+    for rowId in rowIds:
+      for k, v in kwargs.items():
+        # Now inform that we had a dependency on that record and that filters
+        # And test if those were resolved before, unfortunately those are cell level direct dependencies
+        byValue = DirectEdge(self.scope.cell, Cell(self.tableId, k, rowId))
+        
+        # Lookups are different, they are allowed to be recalculated 2 times as they don't report
+        # a dependency upfront.
+        addEdge(self.scope.db, byValue)
+
+    for k, v in kwargs.items():
+      byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
+      addEdge(self.scope.db, byFilter)
+    
+    return RecList(self.scope, self.tableId, rowIds, None)
 
   def lookupOne(self, **kwargs):
     # For new we only support lookups for a single record
@@ -84,15 +112,17 @@ class UserTable:
     record = self.scope.db.query(sql, tuple(kwargs.values())).fetchone()
     rowId = record[0]
 
-    # Now inform that we had a dependency on that record and that filters
-    # And test if those were resolved before, unfortunately those are cell level direct dependencies
-    byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
-    
-    # Lookups are different, they are allowed to be recalculated 2 times as they don't report
-    # a dependency upfront.
-    addEdge(self.scope.db, byValue)
+
 
     for k, v in kwargs.items():
+      # Now inform that we had a dependency on that record and that filters
+      # And test if those were resolved before, unfortunately those are cell level direct dependencies
+      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, k, rowId))
+      
+      # Lookups are different, they are allowed to be recalculated 2 times as they don't report
+      # a dependency upfront.
+      addEdge(self.scope.db, byValue)
+
       byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
       addEdge(self.scope.db, byFilter)
 
@@ -164,19 +194,22 @@ class UnresolvedCellError(Exception):
     self.edge = edge
 
 class RecList:
-  def __init__(self, scope: Scope, tableId: str, rowId: str, relation: Any):
+  def __init__(self, scope: Scope, tableId: str, rowId: str|List[int], relation: Any):
     self.scope = scope
     self.tableId = tableId
     self.rowId = rowId
     self.relation: Cell | str | None = relation
+    self._value = None
 
   def __getattr__(self, name: str) -> Any:
-    print(name)
-    return None
+    if name == "id":
+      self.parse()
+      return self._value
+    return [getattr(rec, name) for rec in self]
 
   def __len__(self):
     self.parse()
-    return len(self._value)
+    return len(self._value) if self._value else 0
 
   def __iter__(self):
     self.parse()
@@ -184,8 +217,9 @@ class RecList:
     return self
 
   def __next__(self):
-    if self.n < len(self._value):
-      result = Rec(self.scope, self.tableId, self._value[self.n], self.relation)
+    value = self._value or []
+    if self.n < len(value):
+      result = Rec(self.scope, self.tableId, value[self.n], self.relation)
       self.n += 1
       return result
     else:
@@ -195,6 +229,7 @@ class RecList:
     if self._value is not None:
       return self._value
 
-    self._value = json.loads(self.rowId) if self.rowId else []
+    self._value = json.loads(self.rowId) if self.rowId and isinstance(self.rowId, str) else []
+    self._value = self.rowId if self.rowId and isinstance(self.rowId, list) else self._value
 
     return self._value

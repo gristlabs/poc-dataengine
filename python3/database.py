@@ -71,7 +71,7 @@ class Database(SqlDatabase):
     info = dict(action[3])
     cols = ', '.join(f'`{col}`' for col in info.keys())
     cols_up = ', '.join((f'`{col}` = ?' for col in info.keys()))
-    values = list(info.values())
+    values = list(convert(val) for val in info.values())
     def invoke():
       prev = self.query(f"SELECT {cols} FROM `{tableId}` WHERE id = ?", (rowId,)).fetchone()
       if prev == tuple(values):
