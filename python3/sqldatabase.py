@@ -106,10 +106,11 @@ class SqlDatabase:
 
   def _configure(self):
     self._sql.isolation_level = None
-    self._sql.execute('PRAGMA encoding="UTF-8"')
-    self._sql.execute('PRAGMA journal_mode = WAL;')
-    self._sql.execute('PRAGMA synchronous = OFF;')
-    self._sql.execute('PRAGMA trusted_schema = OFF;')
+    if not DEBUG:
+      self._sql.execute('PRAGMA encoding="UTF-8"')
+      self._sql.execute('PRAGMA journal_mode = WAL;')
+      self._sql.execute('PRAGMA synchronous = OFF;')
+      self._sql.execute('PRAGMA trusted_schema = OFF;')
 
   def open(self):
     self._sql = sqlite3.connect(self.filename, cached_statements=0)

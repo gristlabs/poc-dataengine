@@ -1,8 +1,9 @@
 import json
 import os
+from typing import List
 from builder import replace_dollar_attrs
 
-from common import Cell, Column, RelativeEdge
+from common import Cell, Column, RelativeEdge, Summary
 from database import Database
 from graph import addEdge, get_edges
 from scope import Scope, UnresolvedCellError
@@ -34,21 +35,40 @@ class Engine:
 
 
   def formula(self, tableId, colId):
-    return self.tables[tableId][colId]["formula"] if self.tables[tableId][colId]["isFormula"] else None
+    try:
+      return self.tables[tableId][colId]["formula"] if self.tables[tableId][colId]["isFormula"] else None
+    except KeyError as e:
+      print("Can't find formula for {} in {}".format(colId, tableId))
+      raise e
 
 
   def apply(self, action):
     # Test if this is list of actions not a single action
     if isinstance(action[0], list):
+      result_list = []
       for a in action:
-        self.apply(a)
-      return
+        result_list.append(self.apply(a))
+      return result_list
     method = getattr(self, action[0]) if hasattr(self, action[0]) else None
     if not method:
-      self.db.apply(action)
+      result = self.db.apply(action)
     else:
-      method(action)
+      result = method(action)
     self.recalculate()
+
+    # Cleanup summaries tables
+    def cleanup():
+      for (tableId,_,_) in self.summaries():
+        self.db.update(f"delete from `{tableId}` where json_array_length(`group`) = 0")
+    self.db.tran(cleanup)
+
+    # Cleanup graph after actions
+    cleanup_name = action[0] + "_cleanup"
+    method = getattr(self, cleanup_name) if hasattr(self, cleanup_name) else None
+    if method:
+      method(action)
+
+    return result
 
 
   def recalculate(self, limit=None):
@@ -110,6 +130,25 @@ class Engine:
 
   def invalidate(self):
     try:
+      # Insert records to summary tables that are not there yet
+      for summary in self.summaries():
+        columns: List[str] = summary.columns
+        sum_table = summary.tableId
+        source = summary.sourceId
+        cols = ", ".join(f'`{c}`' for c in columns)
+        self.db.update(f'''
+          INSERT OR IGNORE INTO {sum_table} ({cols})
+          SELECT {cols} FROM {source}
+          GROUP BY {cols}
+        ''')
+        # Recalculate new rows
+        self.db.update(f'''
+          INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+          SELECT '{sum_table}' as tableId, 'group' as colId, id as rowId
+          FROM `{sum_table}`
+          WHERE `group` IS NULL
+        ''')
+
       self.db.update('''
         INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
         SELECT lTable as tableId, lColumn as colId, lRow as rowId
@@ -178,13 +217,15 @@ class Engine:
         SELECT '{tableId}', '{colId}', id
         FROM {tableId}
       ''')
-      
+
 
   
   def Calculate(self, action):
     # This is a special action that will recalculate all cells in the table
     # Get all formula columns from database
     def inTran():
+      self.readSchema()
+      self.db.update('DELETE FROM recalc')
       for table in self.tables.keys():
         tableRef = self.tables[table]['_id']
         self.db.update(f'''
@@ -194,7 +235,6 @@ class Engine:
           JOIN _grist_Tables_column as c on c.parentId = ? and c.isFormula = 1
           ''', (tableRef,))
     self.db.tran(inTran)
-    self.readSchema()
 
 
   def AddSummary(self, action):
@@ -243,6 +283,52 @@ class Engine:
 
     db.tran(invoke)
 
+
+  def DeleteRecord(self, action):
+    tableId = action[1]
+    rowId = action[2]
+    assert isinstance(rowId, int)
+    assert isinstance(tableId, str)
+    # Before deleting the record, we need to invalidate all formulas that depend on it.
+    self.db.update(f'''
+      INSERT OR IGNORE INTO changes (tableId, colId, rowId)
+      VALUES ('{tableId}', 'id', {rowId})
+    ''')
+    self.invalidate()
+    self.db.apply(action)
+
+
+  def DeleteRecord_cleanup(self, action):
+    tableId = action[1]
+    rowId = action[2]
+    assert isinstance(rowId, int)
+    assert isinstance(tableId, str)
+    # Before deleting the record, we need to invalidate all formulas that depend on it.
+    self.db.update(f'''
+      DELETE FROM graph
+      WHERE (lRow = ? AND lTable = ?) OR (rRow = ? AND rTable = ?)
+    ''', (rowId, tableId, rowId, tableId))
+    self.invalidate()
+    self.db.apply(action)
+
+
+  def summaries(self):
+    tables = self.db.query('''
+      SELECT t.tableId, s.tableId
+      FROM _grist_Tables t
+      JOIN _grist_Tables s ON s.id = t.summarySourceTable
+    ''').fetchall()
+
+    result: List[Summary] = []
+    for tableId, sourceId in tables:
+      cols = self.db.query(f'''
+        SELECT colId FROM _grist_Tables_column
+        WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?) AND summarySourceCol != 0
+        ORDER by id 
+      ''', (tableId,)).fetchall()
+      result.append(Summary(tableId, sourceId, [x[0] for x in cols]))
+
+    return result
 
 
   def __enter__(self):

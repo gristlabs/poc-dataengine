@@ -5,7 +5,7 @@ from engine import Engine
 
 class LookupTests(unittest.TestCase):
   def test_lookups(self):
-    with Database("lookup.db", True) as db:
+    with Database() as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Users"])
         en.apply(["AddColumn", "Users", "Email", {"type": "Text"}])

@@ -5,7 +5,7 @@ from engine import Engine
 
 class SummariesTest(unittest.TestCase):
   def test_lookup_list_columns(self):
-    with Database('sums.db', True) as db:
+    with Database() as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Orders", {}])
         en.apply(["AddColumn", "Orders", "Status", {"type": "Int"}])
@@ -39,6 +39,21 @@ class SummariesTest(unittest.TestCase):
         self.assertEqual(db.query("select Count from Report where Status = 1").fetchone()[0], 3)
         self.assertEqual(db.query("select Sum from Report where Status = 1").fetchone()[0], 1500)
 
+        # Add new record with status 3
+        status_1 = en.apply(["AddRecord", "Orders", None, {"Status": 3, "Value": 500}])
+        self.assertEqual(db.query("select Count from Report where Status = 3").fetchone()[0], 1)
+        self.assertEqual(db.query("select Sum from Report where Status = 3").fetchone()[0], 500)
+        # Add another one
+        status_2 = en.apply(["AddRecord", "Orders", None, {"Status": 3, "Value": 600}])
+        self.assertEqual(db.query("select Sum from Report where Status = 3").fetchone()[0], 1100)
+
+        # Now remove this record
+        en.apply(["DeleteRecord", "Orders", status_2])
+        self.assertEqual(db.query("select Sum from Report where Status = 3").fetchone()[0], 500)
+
+        # Now remove last record, and check that the row is removed from the summary
+        en.apply(["DeleteRecord", "Orders", status_1])
+        self.assertEqual(db.query("select Sum from Report where Status = 3").fetchone(), None)
 
 
 if __name__ == '__main__':

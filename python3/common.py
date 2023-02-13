@@ -8,6 +8,8 @@ Exp = namedtuple('Cell', 'tableId colId rowId type')
 Column = namedtuple('Column', 'tableId colId')
 Edge = namedtuple('Edge', 'trigger type lTable lColumn lRow rTable rColumn rRow relation filter')
 
+Summary = namedtuple('Summary', 'tableId sourceId columns')
+
 def RelativeEdge(lColumn: Column, rColumn: Column, relation: Any = 'n'):
   assert len(lColumn) == 2
   assert len(rColumn) == 2

@@ -16,7 +16,7 @@ class Database(SqlDatabase):
 
   def apply(self, action):
     name = getattr(self, action[0])
-    name(action)
+    return name(action)
 
 
   def resolve(self, cell: Cell):
@@ -67,7 +67,8 @@ class Database(SqlDatabase):
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
       changed = tuple((tableId, colId, rowId) for colId in info.keys()) + ((tableId, 'id', rowId),)
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (tableId, colId, rowId) VALUES (?, ?, ?)", changed)
-    self.tran(invoke)
+      return rowId
+    return self.tran(invoke)
     
 
   def UpdateRecord(self, action):
@@ -88,6 +89,12 @@ class Database(SqlDatabase):
     self.tran(invoke)
 
 
+  def DeleteRecord(self, action):
+    tableId = action[1]
+    rowId = action[2]
+    def invoke():
+      self.update(f"DELETE FROM `{tableId}` WHERE id = ?", (rowId,))
+    self.tran(invoke)
 
 
 def convert(val):

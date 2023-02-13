@@ -1,8 +1,15 @@
+import ast
+import datetime
+import imp
+import inspect
 import json
+import textwrap
 from typing import Any, List
 from common import DEBUG, Cell, Column, DirectEdge, DirectFilter, Edge, Exp, RelativeEdge
 from database import Database
 from graph import addEdge
+import functions
+from make import make_formula_body
 
 class Scope:
   def __init__(self):
@@ -39,8 +46,6 @@ class Scope:
       raise Exception("Current cell not set")
 
     cell: Cell = self.cell
-    if DEBUG:
-      print("Evaluating {} {} {} {}".format(cell.tableId, cell.colId, cell.rowId, formula))
 
     # Dynamic lookup id for this formula (incremented for each formula)
     self.index = 1
@@ -51,16 +56,36 @@ class Scope:
     # Create all lookups for other tables
     context = dict()
     context['rec'] = rec
+    context['table'] = Table
+
+    for name, obj in inspect.getmembers(functions):
+      if inspect.isfunction(obj):
+        context[name] = obj
 
     for tableId in self.tables:
       context[tableId] = UserTable(tableId, self)
 
+    if DEBUG:
+      print(f'Cell {self.cell} Formula: {formula}')
+
     # Evaluate the formula
-    result = eval(formula, context)
+
+    code_obj: Any = cache.get(formula, None)
+    if code_obj is None:
+      body = make_formula_body(formula, '').get_text()
+      body = 'def f():\n' + textwrap.indent(body, '  ')
+      code_obj = compile(body, 'formula', 'exec')
+      cache[formula] = code_obj
+   
+    exec(code_obj, context)
+    result = context["f"]()
 
     # If result is a rec, return its id
     if isinstance(result, (Rec, RecList)):
       result = result.id
+
+    if isinstance(result, (datetime.datetime)):
+      result = datetime.datetime.timestamp(result)
 
     return ['UpdateRecord', cell.tableId, cell.rowId, {cell.colId: result}]
 
@@ -92,6 +117,11 @@ class UserTable:
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
         # a dependency upfront.
         addEdge(self.scope.db, byValue)
+
+        # Now inform that we had a dependency on that record (for removals)
+        byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
+        addEdge(self.scope.db, byValue)
+
 
     for k, v in kwargs.items():
       byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
@@ -125,6 +155,10 @@ class UserTable:
 
       byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
       addEdge(self.scope.db, byFilter)
+
+      # Now inform that we had a dependency on that record (for removals)
+      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
+      addEdge(self.scope.db, byValue)
 
     # Now create a new record
     return Rec(self.scope, self.tableId, rowId, None)
@@ -186,7 +220,14 @@ class Rec:
     # TODO: handle other types (like RefLists, Lookups, Dates so on, for now we pretend they are just Any)
 
     # For regular column, we just return the value
-    return self.scope.resolve(cell)
+    value = self.scope.resolve(cell)
+
+    if colType == 'Date':
+      value = datetime.date.fromtimestamp(value)
+    elif colType.startswith("DateTime"):
+      value = datetime.datetime.fromtimestamp(value, tz=datetime.timezone.utc)
+    
+    return value
 
 
 class UnresolvedCellError(Exception):
@@ -233,3 +274,29 @@ class RecList:
     self._value = self.rowId if self.rowId and isinstance(self.rowId, list) else self._value
 
     return self._value
+
+
+def multiline_eval(expr, context={}):
+  "Evaluate several lines of input, returning the result of the last line"
+  tree = ast.parse(expr)
+  eval_exprs = []
+  exec_exprs = []
+  for module in tree.body:
+      if isinstance(module, ast.Expr):
+          eval_exprs.append(module.value)
+      else:
+          exec_exprs.append(module)
+  exec_expr = ast.Module(exec_exprs, type_ignores=[])
+  exec(compile(exec_expr, 'file', 'exec'), context)
+  results = []
+  for eval_expr in eval_exprs:
+      results.append(eval(compile(ast.Expression((eval_expr)), 'file', 'eval'), context))
+  return '\n'.join([str(r) for r in results])
+
+
+cache = dict()
+
+class Table:
+  @staticmethod
+  def getSummarySourceGroup(rec: Any):
+    return rec.group

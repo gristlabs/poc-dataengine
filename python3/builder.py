@@ -1,9 +1,5 @@
 import ast
-import contextlib
-import itertools
-import linecache
 import re
-import six
 
 import asttokens
 
