@@ -1,0 +1,35 @@
+import time
+from database import Database
+from engine import Engine
+
+count = 100_000
+
+def main(file):
+  with Database(file, True) as db:
+    with Engine(db) as en:
+      en.apply([
+        ['AddTable', 'Orders'],
+        ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
+        ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
+        ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
+      ])
+
+      # Generate many orders
+      for i in range(count):
+        db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+      
+      # Start measuring time
+      start = time.time()
+
+      # And now recalculate
+      en.recalculate()
+
+      # Stop measuring time
+      end = time.time()
+
+      # Print the time
+      print("Time: %fs %ims" % (end - start, (end - start) * 1000))
+
+if __name__ == "__main__":
+  # os.unlink(file) if os.path.exists(file) else None
+  main("speed.db")
