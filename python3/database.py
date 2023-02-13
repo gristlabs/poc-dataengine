@@ -19,6 +19,10 @@ class Database(SqlDatabase):
     name(action)
 
 
+  def resolve(self, cell: Cell):
+    return self.query("select `{}` from `{}` where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
+
+
   def AddTable(self, action):
     tableId = action[1]
     def invoke():
@@ -42,13 +46,14 @@ class Database(SqlDatabase):
       dbType = 'JSON'
     formula = colInfo.get('formula', '')
     isFormula = colInfo.get('isFormula', False)
+    summarySourceCol = colInfo.get('summarySourceCol', 0)
     def invoke():
       self.update(f"ALTER TABLE `{tableId}` ADD COLUMN `{action[2]}` {dbType}")
       self.updateMany('''
-      INSERT INTO _grist_Tables_column (parentId, colId, type, formula, isFormula) VALUES (
-        (SELECT id FROM _grist_Tables WHERE tableId = ?), ?, ?, ?, ?
+      INSERT INTO _grist_Tables_column (parentId, colId, type, formula, isFormula, summarySourceCol) VALUES (
+        (SELECT id FROM _grist_Tables WHERE tableId = ?), ?, ?, ?, ?, ?
       )
-      ''', [(tableId, colId, type, formula, isFormula)])
+      ''', [(tableId, colId, type, formula, isFormula, summarySourceCol)])
     self.tran(invoke)
 
 
@@ -81,6 +86,8 @@ class Database(SqlDatabase):
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (tableId, colId, rowId) VALUES (?, ?, ?)", changed)
     self.tran(invoke)
+
+
 
 
 def convert(val):

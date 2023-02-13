@@ -83,8 +83,8 @@ def relation_filter(rel, multi: Set[Column], root: Edge):
   else:
     lColumn = Column(rel[0], rel[1])
     if lColumn in multi:
-      return f'SELECT List.value FROM {rel[0]} as T, json_each({rel[1]}) as List WHERE T.id IN ({relation_filter(rel[2], multi, root)})'
-    return f'SELECT {rel[1]} FROM {rel[0]} as T WHERE T.id IN ({relation_filter(rel[2], multi, root)})'
+      return f'SELECT List.value FROM `{rel[0]}` as T, json_each(`{rel[1]}`) as List WHERE T.id IN ({relation_filter(rel[2], multi, root)})'
+    return f'SELECT `{rel[1]}` FROM `{rel[0]}` as T WHERE T.id IN ({relation_filter(rel[2], multi, root)})'
 
 def generate_direct_edges():
   sql = f'''

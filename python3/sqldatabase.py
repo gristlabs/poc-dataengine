@@ -38,8 +38,12 @@ class SqlDatabase:
 
 
   def query(self, sql, arg=None):
-    runner = self.cursor if self.cursor else self._sql
-    return runner.execute(sql, arg) if arg else runner.execute(sql)
+    try:
+      runner = self.cursor if self.cursor else self._sql
+      return runner.execute(sql, arg) if arg else runner.execute(sql)
+    except BaseException as error:
+      print("Error in query: " + sql)
+      raise error
 
 
   def tran(self, action):
@@ -71,10 +75,10 @@ class SqlDatabase:
   def _create_schema(self):
     self._sql.execute('CREATE TABLE IF NOT EXISTS changes (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))')
-    self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT)')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
-        (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL)
+        (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
     self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("tableId" ASC, "colId"	ASC)')
 

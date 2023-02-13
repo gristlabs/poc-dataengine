@@ -32,7 +32,7 @@ class Scope:
     return column.colId in self.tables[column.tableId]
 
   def resolve(self, cell: Cell):
-    return self.db.query("select {} from {} where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
+    return self.db.resolve(cell)
 
   def evaluate(self, formula):
     if self.cell is None:

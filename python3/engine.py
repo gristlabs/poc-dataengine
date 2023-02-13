@@ -172,6 +172,13 @@ class Engine:
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
       addEdge(self.db, RelativeEdge(Column(tableId, colId), Column(tableId, "id")))
+      # Recalc whole column
+      self.db.update(f'''
+        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+        SELECT '{tableId}', '{colId}', id
+        FROM {tableId}
+      ''')
+      
 
   
   def Calculate(self, action):
@@ -188,6 +195,54 @@ class Engine:
           ''', (tableRef,))
     self.db.tran(inTran)
     self.readSchema()
+
+
+  def AddSummary(self, action):
+    tableId = action[1]
+    sourceTableId = action[2]
+    columns = action[3]
+    db = self.db
+    def invoke():
+      self.AddTable(['AddTable', tableId])
+      # Fix source table reference
+      sourceTableRef = db.query(f"SELECT id FROM _grist_Tables WHERE tableId = ?", (sourceTableId,)).fetchone()[0]
+      db.update(f"UPDATE _grist_Tables SET summarySourceTable = ? WHERE tableId = ?", (sourceTableRef, tableId))
+
+      # Add columns
+      for colId in columns:
+        sourceCol = db.query(f"SELECT id, type FROM _grist_Tables_column WHERE parentId = ? AND colId = ?", (sourceTableRef, colId)).fetchone()
+        colInfo = {'type': sourceCol[1], "summarySourceCol": sourceCol[0]}
+        self.AddColumn(['AddColumn', tableId, colId, colInfo])
+
+      # Add unique constraint on summary table.
+      colStatement = ", ".join(f"`{colId}` ASC" for colId in columns)
+      db.update(f"CREATE UNIQUE INDEX `{tableId}_index` ON `{tableId}` ({colStatement})")
+
+      # Add index on the source table.
+      db.update(f"CREATE INDEX `{tableId}_{sourceTableId}` ON `{sourceTableId}` ({colStatement})")
+
+      # Bring everything up to date, by generating insert statements for all the records in the source table.
+      cols = ', '.join(f'`{colId}`' for colId in columns)
+      db.update(f"INSERT INTO `{tableId}` ({cols}) SELECT {cols} FROM `{sourceTableId}` GROUP BY {cols}")
+
+      filter = ', '.join(f'{colId}=${colId}' for colId in columns)
+
+      # Add group by column
+      self.AddColumn(['AddColumn', tableId, 'group', {
+        'type': 'RefList:{0}'.format(sourceTableId),
+        "isFormula": True,
+        "formula": f'{sourceTableId}.lookupRecords({filter})'
+      }])
+
+      # Add all group column to the recalc
+      db.update(f'''
+        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+        SELECT '{tableId}', 'group', id
+        FROM {tableId}
+      ''')
+
+    db.tran(invoke)
+
 
 
   def __enter__(self):
