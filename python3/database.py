@@ -1,9 +1,18 @@
 import json
-from typing import Any
-from common import DEBUG, Cell
+import sqlite3
+from typing import Any, List
+from common import DEBUG, Cell, Summary, decode
 from sqldatabase import SqlDatabase
 
 class Database(SqlDatabase):
+
+
+  def ignore(self, sql, args=None):
+    try:
+      self.update(sql, args)
+    except BaseException as error:
+      print("Ignoring error: " + str(error))
+      
 
   def changes(self):
     result = self.query("SELECT tableId, colId, rowId FROM `changes`")
@@ -21,6 +30,31 @@ class Database(SqlDatabase):
 
   def resolve(self, cell: Cell):
     return self.query("select `{}` from `{}` where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
+
+
+  def prepare(self):
+    super().prepare()
+    self.update_summaries()
+    
+
+
+  def summaries(self):
+    tables = self.query('''
+      SELECT t.tableId, s.tableId
+      FROM _grist_Tables t
+      JOIN _grist_Tables s ON s.id = t.summarySourceTable
+    ''').fetchall()
+
+    result: List[Summary] = []
+    for tableId, sourceId in tables:
+      cols = self.query(f'''
+        SELECT colId FROM _grist_Tables_column
+        WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?) AND summarySourceCol != 0
+        ORDER by id 
+      ''', (tableId,)).fetchall()
+      result.append(Summary(tableId, sourceId, [x[0] for x in cols]))
+
+    return result
 
 
   def AddTable(self, action):
@@ -97,7 +131,95 @@ class Database(SqlDatabase):
     self.tran(invoke)
 
 
+  def AddSummary(self, action):
+    tableId = action[1]
+    sourceTableId = action[2]
+    columns = action[3]
+    db = self
+    def invoke():
+      self.AddTable(['AddTable', tableId])
+
+      # Fix source table reference
+      sourceTableRef = db.query(f"SELECT id FROM _grist_Tables WHERE tableId = ?", (sourceTableId,)).fetchone()[0]
+      db.update(f"UPDATE _grist_Tables SET summarySourceTable = ? WHERE tableId = ?", (sourceTableRef, tableId))
+
+      # Add columns
+      for colId in columns:
+        sourceCol = db.query(f"SELECT id, type FROM _grist_Tables_column WHERE parentId = ? AND colId = ?", (sourceTableRef, colId)).fetchone()
+        colInfo = {'type': sourceCol[1], "summarySourceCol": sourceCol[0]}
+        self.AddColumn(['AddColumn', tableId, colId, colInfo])
+
+      filter = ', '.join(f'{colId}=${colId}' for colId in columns)
+
+      # Add group by column
+      self.AddColumn(['AddColumn', tableId, 'group', {
+        'type': 'RefList:{0}'.format(sourceTableId),
+        "isFormula": True,
+        "formula": f'{sourceTableId}.lookupRecords({filter})'
+      }])
+
+      self.update_summaries()
+
+    db.tran(invoke)
+
+  def update_summaries(self):
+    # Fix up summary tables
+    for summary in self.summaries():
+      tableId = summary.tableId
+      columns = summary.columns
+      
+      # Create missing indexes
+
+      # First on the summary table itself
+      colStatement = ", ".join(f"`{colId}`" for colId in columns)
+      self.ignore(f"DROP INDEX `{tableId}_index`")
+      self.update(f"CREATE UNIQUE INDEX `{tableId}_index` ON `{tableId}` ({colStatement})")
+
+      # Then on the source table
+      sourceId = summary.sourceId
+
+      # Add index on the source table.
+      self.ignore(f"DROP INDEX `{tableId}_{sourceId}`")
+      self.update(f"CREATE INDEX `{tableId}_{sourceId}` ON `{sourceId}` ({colStatement})")
+
+      filter = ', '.join(f'{colId}=${colId}' for colId in columns)
+
+      # Fix up group by columns
+      tableRef = self.query(f"SELECT id FROM _grist_Tables WHERE tableId = ?", (tableId,)).fetchone()[0]
+      self.update(f'UPDATE _grist_Tables_column SET formula = ? WHERE parentId = ? AND colId = ?', (f'{sourceId}.lookupRecords({filter})', tableRef, 'group'))
+
+      # Add index on the group column
+      self.ignore(f"DROP INDEX `{tableId}_group`")
+      self.update(f"CREATE INDEX `{tableId}_group` ON `{tableId}` (json_array_length(`group`))")
+
+
 def convert(val):
   if isinstance(val, list):
     return json.dumps(val)
   return val
+
+
+def migrate(file):
+  conn = sqlite3.connect(file)
+
+  cursor = conn.cursor()
+
+  cursor.execute("begin")
+
+  # Read each column and encode all list to JSON arrays
+  tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
+
+  for id, tableId in tables:
+    columns = cursor.execute("SELECT colId FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
+    for column in columns:
+      colId = column[0]
+      for rowId, val in cursor.execute(f"SELECT id, `{colId}` FROM `{tableId}`").fetchall():
+        if type(val) == bytes:
+          decoded = decode(val)
+          if type(decoded) == list:
+            cursor.execute(f"UPDATE `{tableId}` SET `{colId}` = ? WHERE id = ?", (json.dumps(decoded), rowId))
+
+  # Close the connection to the database
+  cursor.execute("commit")
+  cursor.close()
+  conn.close()

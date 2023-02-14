@@ -33,3 +33,23 @@ def DirectFilter(lCell: Cell, rColumn: Column, filter: Any):
 
 # Actions
 
+import marshal
+
+def decode(value):
+  t = type(value)
+  if t == bytes:
+    return decode_object(marshal.loads(value))
+  else:
+    return value
+
+def decode_object(value):
+  try:
+    if not isinstance(value, (list, tuple)):
+      return value
+    code = value[0]
+    args = value[1:]
+    if code == 'L':
+      return [decode_object(item) for item in args]
+    raise KeyError("Unknown object type code %r" % code)
+  except Exception as e:
+    raise e

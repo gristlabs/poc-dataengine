@@ -4,8 +4,8 @@ from database import Database
 from engine import Engine
 
 class SummariesTest(unittest.TestCase):
-  def test_lookup_list_columns(self):
-    with Database() as db:
+  def test_summary_table(self):
+    with Database("summary_test.db", True) as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Orders", {}])
         en.apply(["AddColumn", "Orders", "Status", {"type": "Int"}])

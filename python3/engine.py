@@ -58,7 +58,7 @@ class Engine:
 
     # Cleanup summaries tables
     def cleanup():
-      for (tableId,_,_) in self.summaries():
+      for (tableId,_,_) in self.db.summaries():
         self.db.update(f"delete from `{tableId}` where json_array_length(`group`) = 0")
     self.db.tran(cleanup)
 
@@ -75,7 +75,7 @@ class Engine:
     last_size = None
     read = 0
     while self.recalculateBatch():
-      if "STATS" in os.environ or limit:
+      if "STATS" in os.environ or limit or True:
         length = self.db.query("select count(*) as cnt from recalc").fetchone()[0]
         print("Query length: {}".format(length))
         if limit:
@@ -131,7 +131,7 @@ class Engine:
   def invalidate(self):
     try:
       # Insert records to summary tables that are not there yet
-      for summary in self.summaries():
+      for summary in self.db.summaries():
         columns: List[str] = summary.columns
         sum_table = summary.tableId
         source = summary.sourceId
@@ -202,6 +202,11 @@ class Engine:
         addEdge(self.db, RelativeEdge(Column(tableId, colId), Column(tableId, "id")))
 
 
+  def AddSummary(self, action: list):
+    self.db.AddSummary(action)
+    self.readSchema()
+
+
   def AddColumn(self, action: list):
     tableId = action[1]
     colId = action[2]
@@ -226,6 +231,16 @@ class Engine:
     def inTran():
       self.readSchema()
       self.db.update('DELETE FROM recalc')
+      # Clear every formula column
+      for table in self.tables.keys():
+        for key in self.tables[table].keys():
+          if key != "_id" and self.tables[table][key].get("isFormula", False):
+            self.db.update(f'''
+              UPDATE {table}
+              SET `{key}` = NULL
+            ''')
+
+      # Add every formula column to the recalc table
       for table in self.tables.keys():
         tableRef = self.tables[table]['_id']
         self.db.update(f'''
@@ -234,54 +249,11 @@ class Engine:
           FROM {table} as t
           JOIN _grist_Tables_column as c on c.parentId = ? and c.isFormula = 1
           ''', (tableRef,))
+    
     self.db.tran(inTran)
 
 
-  def AddSummary(self, action):
-    tableId = action[1]
-    sourceTableId = action[2]
-    columns = action[3]
-    db = self.db
-    def invoke():
-      self.AddTable(['AddTable', tableId])
-      # Fix source table reference
-      sourceTableRef = db.query(f"SELECT id FROM _grist_Tables WHERE tableId = ?", (sourceTableId,)).fetchone()[0]
-      db.update(f"UPDATE _grist_Tables SET summarySourceTable = ? WHERE tableId = ?", (sourceTableRef, tableId))
 
-      # Add columns
-      for colId in columns:
-        sourceCol = db.query(f"SELECT id, type FROM _grist_Tables_column WHERE parentId = ? AND colId = ?", (sourceTableRef, colId)).fetchone()
-        colInfo = {'type': sourceCol[1], "summarySourceCol": sourceCol[0]}
-        self.AddColumn(['AddColumn', tableId, colId, colInfo])
-
-      # Add unique constraint on summary table.
-      colStatement = ", ".join(f"`{colId}` ASC" for colId in columns)
-      db.update(f"CREATE UNIQUE INDEX `{tableId}_index` ON `{tableId}` ({colStatement})")
-
-      # Add index on the source table.
-      db.update(f"CREATE INDEX `{tableId}_{sourceTableId}` ON `{sourceTableId}` ({colStatement})")
-
-      # Bring everything up to date, by generating insert statements for all the records in the source table.
-      cols = ', '.join(f'`{colId}`' for colId in columns)
-      db.update(f"INSERT INTO `{tableId}` ({cols}) SELECT {cols} FROM `{sourceTableId}` GROUP BY {cols}")
-
-      filter = ', '.join(f'{colId}=${colId}' for colId in columns)
-
-      # Add group by column
-      self.AddColumn(['AddColumn', tableId, 'group', {
-        'type': 'RefList:{0}'.format(sourceTableId),
-        "isFormula": True,
-        "formula": f'{sourceTableId}.lookupRecords({filter})'
-      }])
-
-      # Add all group column to the recalc
-      db.update(f'''
-        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-        SELECT '{tableId}', 'group', id
-        FROM {tableId}
-      ''')
-
-    db.tran(invoke)
 
 
   def DeleteRecord(self, action):
@@ -312,23 +284,7 @@ class Engine:
     self.db.apply(action)
 
 
-  def summaries(self):
-    tables = self.db.query('''
-      SELECT t.tableId, s.tableId
-      FROM _grist_Tables t
-      JOIN _grist_Tables s ON s.id = t.summarySourceTable
-    ''').fetchall()
 
-    result: List[Summary] = []
-    for tableId, sourceId in tables:
-      cols = self.db.query(f'''
-        SELECT colId FROM _grist_Tables_column
-        WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?) AND summarySourceCol != 0
-        ORDER by id 
-      ''', (tableId,)).fetchall()
-      result.append(Summary(tableId, sourceId, [x[0] for x in cols]))
-
-    return result
 
 
   def __enter__(self):

@@ -1,10 +1,25 @@
 import os
-from database import Database
+from database import Database, migrate
 import sys
+import shutil
 
 from engine import Engine
 
 def main(file):
+  # Work on a copy of this file
+  file = os.path.abspath(file)
+  copy = file + ".test.db"
+
+  os.unlink(copy) if os.path.exists(copy) else None
+  os.unlink(copy + '-journal') if os.path.exists(copy + '-journal') else None
+
+
+  # Make a copy
+  shutil.copy(file, file + ".test.db")
+  file = file + ".test.db"
+
+  migrate(file)
+
   with Database(file) as db:
     with Engine(db) as en:
       en.apply(['Calculate'])

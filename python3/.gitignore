@@ -2,5 +2,7 @@
 __pycache__
 *.pyc
 venv
-*.db
 *.grist
+*.db*
+node_modules
+*.lock

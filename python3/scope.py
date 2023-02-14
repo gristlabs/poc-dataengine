@@ -47,6 +47,14 @@ class Scope:
 
     cell: Cell = self.cell
 
+    # Before even start, make sure we depend on the id column
+    edge = RelativeEdge(
+        Column(cell.tableId, cell.colId),
+        Column(cell.tableId, 'id'),
+        'n')
+    if edge not in self.edges:
+      raise UnresolvedCellError(edge)
+
     # Dynamic lookup id for this formula (incremented for each formula)
     self.index = 1
 
@@ -65,8 +73,8 @@ class Scope:
     for tableId in self.tables:
       context[tableId] = UserTable(tableId, self)
 
-    if DEBUG:
-      print(f'Cell {self.cell} Formula: {formula}')
+    # if DEBUG:
+    print(f'Cell {self.cell} Formula: {formula}')
 
     # Evaluate the formula
 
@@ -118,9 +126,9 @@ class UserTable:
         # a dependency upfront.
         addEdge(self.scope.db, byValue)
 
-        # Now inform that we had a dependency on that record (for removals)
-        byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
-        addEdge(self.scope.db, byValue)
+      # Now inform that we had a dependency on that record (for removals)
+      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
+      addEdge(self.scope.db, byValue)
 
 
     for k, v in kwargs.items():
@@ -142,8 +150,6 @@ class UserTable:
     record = self.scope.db.query(sql, tuple(kwargs.values())).fetchone()
     rowId = record[0]
 
-
-
     for k, v in kwargs.items():
       # Now inform that we had a dependency on that record and that filters
       # And test if those were resolved before, unfortunately those are cell level direct dependencies
@@ -156,9 +162,9 @@ class UserTable:
       byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
       addEdge(self.scope.db, byFilter)
 
-      # Now inform that we had a dependency on that record (for removals)
-      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
-      addEdge(self.scope.db, byValue)
+    # Now inform that we had a dependency on that record (for removals)
+    byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
+    addEdge(self.scope.db, byValue)
 
     # Now create a new record
     return Rec(self.scope, self.tableId, rowId, None)

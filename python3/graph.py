@@ -26,7 +26,7 @@ def generate_graphs(db: Database):
   parts += generate_filter_edges(db, multi)
 
   # Create a graph for each table
-  sql = " UNION ALL ".join(parts)
+  sql = " UNION ".join(parts)
 
   # Insert the graph into the database
   db.update(f'DROP VIEW generic_graph')
@@ -139,5 +139,5 @@ def addEdge(db, e: Edge):
   db.update('''
     INSERT OR IGNORE INTO graph (trigger, type, lTable, lColumn, lRow, rTable, rColumn, rRow, relation, filter)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ''', (e.trigger, e.type, e.lTable, e.lColumn, e.lRow, e.rTable, e.rColumn, e.rRow, json.dumps(e.relation), e.filter))
+  ''', (e.trigger, e.type, e.lTable, e.lColumn, e.lRow, e.rTable, e.rColumn, e.rRow, json.dumps(e.relation) if e.relation else '[]', e.filter))
   generate_graphs(db)

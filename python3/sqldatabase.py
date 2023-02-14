@@ -12,6 +12,7 @@ class SqlDatabase:
       os.unlink(filename) if os.path.exists(filename) else None
       os.unlink(filename + "-shm") if os.path.exists(filename + "-shm") else None
       os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
+      os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
 
 
   def update(self, sql, arg: Any=None):
@@ -67,7 +68,7 @@ class SqlDatabase:
         self.cursor = None
 
 
-  def _prepare(self):
+  def prepare(self):
     self._configure()
     self._create_schema()
 
@@ -114,7 +115,7 @@ class SqlDatabase:
 
   def open(self):
     self._sql = sqlite3.connect(self.filename, cached_statements=0)
-    self._prepare()
+    self.prepare()
 
   def close(self):
     self._sql.close()
