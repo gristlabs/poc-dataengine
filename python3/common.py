@@ -1,4 +1,5 @@
 from collections import namedtuple
+from ctypes import Union
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
 DEBUG = False
@@ -53,3 +54,6 @@ def decode_object(value):
     raise KeyError("Unknown object type code %r" % code)
   except Exception as e:
     raise e
+
+def rel(*args):
+  return args

@@ -116,6 +116,24 @@ class UserTable:
     # Get the rowId of the record that matches the lookup
     rowIds = [x[0] for x in self.scope.db.query(sql, tuple(kwargs.values())).fetchall()]
 
+    # Lookup dependencies in summary table group column are different as we have a place
+    # to store them and they filters. So there is no need to store cell level dependencies for them.
+
+    # formulaCell = self.scope.cell
+    # formulaColumn = Column(formulaCell.tableId, formulaCell.colId)
+
+    # if self.scope.cell.colId == 'group':
+    #   # This cell depends on id column in rows that are stored in this cell
+    #   byId = RelativeEdge(formulaColumn, Column(self.tableId, 'id'), 'n')
+    #   addEdge(self.scope.db, byId)
+
+    #   # And on all columns that satisfies the filter
+    #   for k, v in kwargs.items():
+    #     byFilter = RelativeEdge(formulaColumn, Column(self.tableId, k), v)
+    #     addEdge(self.scope.db, byFilter)
+
+    #   return RecList(self.scope, self.tableId, rowIds, None)
+
     for rowId in rowIds:
       for k, v in kwargs.items():
         # Now inform that we had a dependency on that record and that filters
