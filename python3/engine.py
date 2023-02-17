@@ -135,37 +135,43 @@ class Engine:
 
   @measure
   def invalidate(self):
-    try:
-      # Insert records to summary tables that are not there yet
-      for summary in self.db.summaries():
-        columns: List[str] = summary.columns
-        sum_table = summary.tableId
-        source = summary.sourceId
-        cols = ", ".join(f'`{c}`' for c in columns)
-        self.db.update(f'''
-          INSERT OR IGNORE INTO {sum_table} ({cols})
-          SELECT {cols} FROM {source}
-          GROUP BY {cols}
-        ''')
-        # Recalculate new rows
-        self.db.update(f'''
-          INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-          SELECT '{sum_table}' as tableId, 'group' as colId, id as rowId
-          FROM `{sum_table}`
-          WHERE `group` IS NULL
-        ''')
+    self.invalidate_summaries()
+    self.invalidate_cells()
+    self.clear_changes()
 
-      self.db.update('''
-        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-        SELECT lTable as tableId, lColumn as colId, lRow as rowId
-        FROM generic_graph
-        JOIN changes ON changes.tableId = generic_graph.rTable AND changes.colId = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
+  @measure
+  def invalidate_cells(self):
+    self.db.update('''
+      INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+      SELECT lTable as tableId, lColumn as colId, lRow as rowId
+      FROM generic_graph
+      JOIN changes ON changes.tableId = generic_graph.rTable AND changes.colId = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
+    ''')
+
+  @measure
+  def clear_changes(self):
+    self.db.clear()
+
+  @measure
+  def invalidate_summaries(self):
+    # Insert records to summary tables that are not there yet
+    for summary in self.db.summaries():
+      columns: List[str] = summary.columns
+      sum_table = summary.tableId
+      source = summary.sourceId
+      cols = ", ".join(f'`{c}`' for c in columns)
+      self.db.update(f'''
+        INSERT OR IGNORE INTO {sum_table} ({cols})
+        SELECT {cols} FROM {source}
+        GROUP BY {cols}
       ''')
-      self.db.clear()
-    except Exception as e:
-      print(e)
-      raise e
-
+      # Recalculate new rows
+      self.db.update(f'''
+        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
+        SELECT '{sum_table}' as tableId, 'group' as colId, id as rowId
+        FROM `{sum_table}`
+        WHERE `group` IS NULL
+      ''')
   
   @measure
   def getNextCells(self):

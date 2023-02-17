@@ -4,7 +4,7 @@ from common import print_times
 from database import Database
 from engine import Engine
 
-count = 50_000
+count = 20_000
 
 def main(file):
   with Database(file, True) as db:

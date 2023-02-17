@@ -67,7 +67,7 @@ def generate_graphs(db: Database):
   parts += generate_filter_edges(db, multi)
 
   # Create a graph for each table
-  sql = " UNION ".join(parts)
+  sql = "\n UNION ALL \n".join(parts)
 
   # Insert the graph into the database
   db.update(f'DROP VIEW generic_graph')
@@ -144,7 +144,7 @@ def read_edges(list):
 def relation_filter(rel, multi: Set[Column], root: Edge):
   assert rel == 'n' or isinstance(rel, tuple), f'Invalid relation {rel}'
   if rel == 'n':
-    return f'VALUES (T1.id)'
+    return f'T1.id'
   else:
     if len(rel) == 3:
       rel = (rel[0], rel[1], 'id', rel[2])

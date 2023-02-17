@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from typing import Any, List
-from common import DEBUG, Cell, Summary, decode
+from common import DEBUG, Cell, Summary, decode, measure
 from sqldatabase import SqlDatabase
 
 class Database(SqlDatabase):
@@ -38,6 +38,7 @@ class Database(SqlDatabase):
     
 
 
+  @measure
   def summaries(self):
     tables = self.query('''
       SELECT t.tableId, s.tableId
