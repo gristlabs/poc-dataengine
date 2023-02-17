@@ -1,9 +1,8 @@
 
 import json
 from typing import List, Set, cast
-from common import Column, Edge, measure
+from common import Edge, measure
 from database import Database
-from sqldatabase import SqlDatabase
 
 
 # This is a generic module to handle the graph generation.
@@ -54,14 +53,14 @@ def generate_graphs(db: Database):
 
   # We need to know which columns are RefLists
 
-  list = db.query('''SELECT tableId, colId FROM _grist_Tables_column c
+  list = db.query('''SELECT c.id FROM _grist_Tables_column c
               JOIN _grist_Tables t on t.id = c.parentId
               WHERE type like "RefList%"''').fetchall()
 
-  multi = set(Column(x[0], x[1]) for x in list)
+  multi = set(id for (id,) in list)
 
   # Generate a graph for each column dependency
-  parts = [generate_edge(edge, multi) for edge in edges if edge.type == 't']
+  parts = [generate_edge(db, edge, multi) for edge in edges if edge.type == 't']
   # Now add direct and filter edges.
   parts += generate_direct_edges()
   parts += generate_filter_edges(db, multi)
@@ -86,25 +85,25 @@ def parse_db_expression(rel):
     return rel
   elif isinstance(rel, str):
     return parse_db_expression(json.loads(rel))
+  elif len(rel) == 2:
+    return (rel[0], parse_db_expression(rel[1])) # Relative
   elif len(rel) == 3:
-    return (rel[0], rel[1], parse_db_expression(rel[2])) # Relative
-  elif len(rel) == 4:
-    return (rel[0], rel[1], rel[2], parse_db_expression(rel[3])) # Filter
+    return (rel[0], rel[1], parse_db_expression(rel[2])) # Filter
   else:
     raise Exception(f'Invalid relation {rel}')
 
 
 @measure
-def get_trigger_relative_edges(db: SqlDatabase) -> List[Edge]:
+def get_trigger_relative_edges(db: Database) -> List[Edge]:
 
   if db.cache.get("get_trigger_relative_edges"):
     return cast(List[Edge], db.cache.get("get_trigger_relative_edges"))
 
   list = db.query('''
-    SELECT type, lTable, lColumn, lRow, rTable, rColumn, rRow, filter FROM graph
+    SELECT type, lColumn, lRow, rColumn, rRow, filter FROM graph
     WHERE type = 't' and typeof(lRow) = 'text' and typeof(rRow) = 'text'
   ''').fetchall()
-  list = read_edges(list)
+  list = read_edges(db, list)
 
   db.cache["get_trigger_relative_edges"] = list
 
@@ -112,17 +111,15 @@ def get_trigger_relative_edges(db: SqlDatabase) -> List[Edge]:
 
 
 @measure
-def read_edges(list):
+def read_edges(db:Database, list):
   edges: List[Edge] = []
   for item in list:
     type = item[0]
-    lTable = item[1]
-    lColumn = item[2]
-    lRow = item[3]
-    rTable = item[4]
-    rColumn = item[5]
-    rRow = item[6]
-    filter = item[7]
+    lColumn = item[1]
+    lRow = item[2]
+    rColumn = item[3]
+    rRow = item[4]
+    filter = item[5]
 
     if filter == '':
       filter = None if rRow == 0 else ''
@@ -130,39 +127,45 @@ def read_edges(list):
     # rRow can be number, n, or *
     # but if there is a filter rRow is (rTable, id, rColumn, filter)
     if filter is None:
-      rRow = (rTable, 'id', rColumn, filter)
+      rRow = (db.siblingRef(rColumn, 'id'), rColumn, filter)
     else:
       rRow = parse_db_expression(rRow)
 
-    edge = Edge(Column(lTable, lColumn), lRow, Column(rTable, rColumn), rRow, type)
+    edge = Edge(lColumn, lRow, rColumn, rRow, type)
 
     edges.append(edge)
   return edges
 
 
 @measure
-def relation_filter(rel, multi: Set[Column], root: Edge):
+def relation_filter(db: Database, rel, multi: Set[int], root: Edge):
   assert rel == 'n' or isinstance(rel, tuple), f'Invalid relation {rel}'
   if rel == 'n':
     return f'T1.id'
   else:
-    if len(rel) == 3:
-      rel = (rel[0], rel[1], 'id', rel[2])
-    returnCol = Column(rel[0], rel[1])
-    filterCol = rel[2]
-    filterVal = rel[3]
+    if len(rel) == 2:
+      rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
+    returnCol: int = rel[0]
+    filterCol: int = rel[1]
+    filterVal = rel[2]
     if returnCol in multi:
-      return f'SELECT List.value FROM `{returnCol.tableId}` as T, json_each(`{returnCol.colId}`) as List WHERE T.`{filterCol}` IN ({relation_filter(filterVal, multi, root)})'
-    return f'SELECT `{returnCol.colId}` FROM `{returnCol.tableId}` as T WHERE T.`{filterCol}` IN ({relation_filter(filterVal, multi, root)})'
+      return f'''
+        SELECT List.value
+          FROM `{db.tableId(returnCol)}` as T,
+               json_each(`{db.colId(returnCol)}`) as List
+        WHERE T.`{db.colId(filterCol)}` IN ({relation_filter(db, filterVal, multi, root)})'''
+    return f'''
+      SELECT `{db.colId(returnCol)}`
+        FROM `{db.tableId(returnCol)}` as T
+        WHERE T.`{db.colId(filterCol)}` IN ({relation_filter(db, filterVal, multi, root)})
+    '''
 
 
 def generate_direct_edges():
   sql = f'''
     SELECT
-      g.lTable as lTable,
       g.lColumn as lColumn,
       g.lRow as lRow,
-      g.rTable as rTable,
       g.rColumn as rColumn,
       g.rRow as rRow
     FROM graph as g
@@ -172,38 +175,36 @@ def generate_direct_edges():
 
 
 @measure
-def generate_filter_edges(db: Database, multi: Set[Column] = set()):
-  filters = db.query("select distinct lTable, lColumn, rTable, rColumn from graph where filter != '' and type = 't'").fetchall()
+def generate_filter_edges(db: Database, multi: Set[int] = set()):
+  filters = db.query("select distinct lColumn, rColumn from graph where filter != '' and type = 't'").fetchall()
   parts: List[str] = []
   for filter in filters:
     parts.append(f'''
       SELECT
-        '{filter[0]}' as lTable,
-        '{filter[1]}' as lColumn,
+        {(filter[0])} as lColumn,
         T1.id as lRow,
-        '{filter[2]}' as rTable,
-        '{filter[3]}' as rColumn,
+        {filter[1]} as rColumn,
         T2.id as rRow
-      FROM {filter[0]} as T1, {filter[2]} as T2
-      JOIN graph g on T1.id = g.lRow and g.lTable = '{filter[0]}' and g.lColumn = '{filter[1]}' and g.rTable = '{filter[2]}' and g.rColumn = '{filter[3]}'
-      WHERE T2.{filter[3]} = g.filter
+      FROM {db.tableId(filter[0])} as T1, {db.tableId(filter[2])} as T2
+      JOIN graph g on T1.id = g.lRow
+       and g.lColumn = '{filter[1]}'
+       and g.rColumn = '{filter[3]}'
+      WHERE T2.{db.tableId(filter[3])} = g.filter
     ''')
   return parts
 
 
 @measure
-def generate_edge(edge: Edge, multi: Set[Column]):
-  relation = relation_filter(edge.rRow, multi, edge)
+def generate_edge(db: Database, edge: Edge, multi: Set[int]):
+  relation = relation_filter(db, edge.rRow, multi, edge)
 
   sql = f'''
     SELECT
-      '{edge.lColumn.tableId}' as lTable,
-      '{edge.lColumn.colId}' as lColumn,
+      {edge.lColumn} as lColumn,
       T1.id as lRow,
-      '{edge.rColumn.tableId}' as rTable,
-      '{edge.rColumn.colId}' as rColumn,
+      {edge.rColumn} as rColumn,
       T2.id as rRow
-    FROM {edge.lColumn.tableId} as T1, {edge.rColumn.tableId} as T2
+    FROM {db.tableId(edge.lColumn)} as T1, {db.tableId(edge.rColumn)} as T2
     WHERE (T2.id in ({relation}))'''
 
   return sql
@@ -211,11 +212,12 @@ def generate_edge(edge: Edge, multi: Set[Column]):
 @measure
 def addEdge(db: Database, e: Edge):
   trigger = e.type
-  lTable = e.lColumn.tableId
-  lColumn = e.lColumn.colId
+
+  assert type(e.lColumn) == int and type(e.rColumn) == int, f'Invalid edge {e}'
+
+  lColumn = e.lColumn
   lRow = e.lRow
-  rTable = e.rColumn.tableId
-  rColumn = e.rColumn.colId
+  rColumn = e.rColumn
   rRow = e.rRow
   filter = ''
 
@@ -229,9 +231,9 @@ def addEdge(db: Database, e: Edge):
       rRow = json.dumps(rRow)
 
   db.update('''
-    INSERT OR IGNORE INTO graph (type, lTable, lColumn, lRow, rTable, rColumn, rRow, filter)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  ''', (trigger, lTable, lColumn, lRow, rTable, rColumn, rRow, filter))
+    INSERT OR IGNORE INTO graph (type,  lColumn, lRow, rColumn, rRow, filter)
+    VALUES (?, ?, ?, ?, ?, ?)
+  ''', (trigger, lColumn, lRow, rColumn, rRow, filter))
 
 
   if type(lRow) == str and type(rRow) == str and trigger == 't':

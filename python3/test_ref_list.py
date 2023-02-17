@@ -5,7 +5,7 @@ from engine import Engine
 
 class RefListTests(unittest.TestCase):
   def test_reflist_columns(self):
-    with Database() as db:
+    with Database("reflist.db", True) as db:
       with Engine(db) as en:
         en.apply(["AddTable", "People", {}])
         en.apply(["AddColumn", "People", "Name", {}])

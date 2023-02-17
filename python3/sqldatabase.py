@@ -76,27 +76,25 @@ class SqlDatabase:
 
 
   def _create_schema(self):
-    self._sql.execute('CREATE TABLE IF NOT EXISTS changes (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))')
-    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (tableId TEXT, colId TEXT, rowId INTEGER, PRIMARY KEY(tableId, colId, rowId))')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS changes (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
         (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
-    self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("tableId" ASC, "colId"	ASC)')
+    self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef"	ASC)')
 
     # Schema for graph
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS graph (
       type TEXT default 't',
-      lTable TEXT,
-      lColumn TEXT,
+      lColumn INTEGER,
       lRow INTEGER,
-      rTable TEXT,
-      rColumn TEXT,
+      rColumn INTEGER,
       rRow INTEGER,
       filter BLOB DEFAULT '',
-      PRIMARY KEY(type, lTable, lColumn, lRow, rTable, rColumn, rRow, filter))
+      PRIMARY KEY(type, lColumn, lRow, rColumn, rRow, filter))
     ''')
 
     self._sql.execute('''
@@ -119,7 +117,7 @@ class SqlDatabase:
     ''')
 
     
-    EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow, NULL as value FROM (SELECT 1 WHERE 0)'
+    EMPTY_GRAPH = 'SELECT 1 as lColumn, 1 as lRow, 1 as rColumn, 1 as rRow FROM (SELECT 1 WHERE 0)'
 
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS generic_graph AS {EMPTY_GRAPH}')
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS order_graph AS {EMPTY_GRAPH}')

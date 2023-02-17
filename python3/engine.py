@@ -1,9 +1,9 @@
 import json
 import os
-from typing import List
+from typing import List, Set
 from builder import replace_dollar_attrs
 
-from common import Cell, Column, Edge, Summary, measure
+from common import Cell, Edge, Node, measure
 from database import Database
 from graph import addEdge, get_trigger_relative_edges
 from scope import Scope, UnresolvedCellError
@@ -35,11 +35,12 @@ class Engine:
 
 
   @measure
-  def formula(self, tableId, colId):
+  def formula(self, node: Node):
     try:
+      tableId = self.db.tableId(node.colRef)
+      colId = self.db.colId(node.colRef)
       return self.tables[tableId][colId]["formula"] if self.tables[tableId][colId]["isFormula"] else None
     except KeyError as e:
-      print("Can't find formula for {} in {}".format(colId, tableId))
       raise e
 
 
@@ -109,7 +110,7 @@ class Engine:
     self.prepareScope()
 
     # Recalculated cells
-    recalculated = set()
+    recalculated: Set[Node] = set()
 
     # Update cells
     for cell in nextCells:
@@ -126,12 +127,12 @@ class Engine:
 
 
   @measure
-  def removeFromRecalc(self, recalculated):
-    for cell in recalculated:
+  def removeFromRecalc(self, recalculated: Set[Node]):
+    for node in recalculated:
       self.db.update('''
         DELETE FROM recalc
-        WHERE tableId = ? AND colId = ? AND rowId = ?
-      ''', cell)
+        WHERE colRef = ? AND rowId = ?
+      ''', node)
 
 
   @measure
@@ -143,10 +144,10 @@ class Engine:
   @measure
   def invalidate_cells(self):
     self.db.update('''
-      INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-      SELECT lTable as tableId, lColumn as colId, lRow as rowId
+      INSERT OR IGNORE INTO recalc (colRef, rowId)
+      SELECT lColumn as colRef, lRow as rowId
       FROM generic_graph
-      JOIN changes ON changes.tableId = generic_graph.rTable AND changes.colId = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
+      JOIN changes ON changes.colRef = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
     ''')
 
   @measure
@@ -168,24 +169,26 @@ class Engine:
       ''')
       # Recalculate new rows
       self.db.update(f'''
-        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-        SELECT '{sum_table}' as tableId, 'group' as colId, id as rowId
+        INSERT OR IGNORE INTO recalc (colRef, rowId)
+        SELECT c.id, id as rowId
         FROM `{sum_table}`
+        JOIN _grist_Tables t ON t.tableId = '{sum_table}'
+        JOIN _grist_Tables_column c ON c.parentId = t.id AND c.colId = 'group'
         WHERE `group` IS NULL
       ''')
   
   @measure
   def getNextCells(self):
     result = self.db.query('''
-      select r1.tableId, r1.colId, r1.rowId from recalc r1
+      select r1.colRef, r1.rowId from recalc r1
       where not exists (
         select 1 from recalc r2
-        join order_graph o on o.rTable = r2.tableId and o.rColumn = r2.colId and o.rRow = r2.rowId
-        where o.lTable = r1.tableId and o.lColumn = r1.colId and o.lRow = r1.rowId
+        join generic_graph o on o.rColumn = r2.colRef and o.rRow = r2.rowId
+        where o.lColumn = r1.colRef and o.lRow = r1.rowId
       )
       limit 5000
     ''')
-    return [Cell(x[0], x[1], x[2]) for x in result.fetchall()]
+    return [Node(x[0], x[1]) for x in result.fetchall()]
 
 
   @measure
@@ -197,12 +200,12 @@ class Engine:
 
 
   @measure
-  def execute_formula(self, cell):
-    formula = self.formula(cell.tableId, cell.colId)
+  def execute_formula(self, node: Node):
+    formula = self.formula(node)
     assert type(formula) == str, "Formula is not a string: {}".format(formula)
     assert formula
     try:
-      result = self.scope.evaluate(cell, formula)
+      result = self.scope.evaluate(node, formula)
       return result
     except UnresolvedCellError as e:
       addEdge(self.db, e.edge)
@@ -212,12 +215,13 @@ class Engine:
   @measure
   def AddTable(self, action):
     self.db.apply(action)
+    db = self.db
     self.readSchema()
         # If we added any formula columns, make it depend on id column.
     tableId = action[1]
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
-        addEdge(self.db, Edge(Column(tableId, colId), '*', Column(tableId, "id"), 'n'))
+        addEdge(self.db, Edge(db.Column(tableId, colId), '*', db.Column(tableId, "id"), 'n'))
 
 
   @measure
@@ -228,6 +232,7 @@ class Engine:
 
   @measure
   def AddColumn(self, action: list):
+    db = self.db
     tableId = action[1]
     colId = action[2]
     colInfo = action[3]
@@ -235,13 +240,15 @@ class Engine:
     self.readSchema()
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
-      addEdge(self.db, Edge(Column(tableId, colId), '*', Column(tableId, "id"), 'n'))
-      # Recalc whole column
+      addEdge(self.db, Edge(db.Column(tableId, colId), '*', db.Column(tableId, "id"), 'n'))
+      # Recalc a whole column
       self.db.update(f'''
-        INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-        SELECT '{tableId}', '{colId}', id
-        FROM {tableId}
-      ''')
+        INSERT OR IGNORE INTO recalc (colRef, rowId)
+        SELECT c.id, T.id
+        FROM `{tableId}` T
+        JOIN _grist_Tables_column c
+          ON c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?) AND c.colId = ?
+      ''', (tableId, colId))
 
   
   def Calculate(self, action):
@@ -263,9 +270,9 @@ class Engine:
       for table in self.tables.keys():
         tableRef = self.tables[table]['_id']
         self.db.update(f'''
-          INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
-          SELECT '{table}', c.colId, t.id
-          FROM {table} as t
+          INSERT OR IGNORE INTO recalc (colRef, rowId)
+          SELECT c.id, T.id
+          FROM {table} as T
           JOIN _grist_Tables_column as c on c.parentId = ? and c.isFormula = 1
           ''', (tableRef,))
     
@@ -279,9 +286,9 @@ class Engine:
     assert isinstance(tableId, str)
     # Before deleting the record, we need to invalidate all formulas that depend on it.
     self.db.update(f'''
-      INSERT OR IGNORE INTO changes (tableId, colId, rowId)
-      VALUES ('{tableId}', 'id', {rowId})
-    ''')
+      INSERT OR IGNORE INTO changes (colRef, rowId)
+      VALUES (?, ?)
+    ''', (self.db.Column(tableId, "id"), rowId))
     self.invalidate()
     self.db.apply(action)
 
@@ -294,8 +301,14 @@ class Engine:
     # Before deleting the record, we need to invalidate all formulas that depend on it.
     self.db.update(f'''
       DELETE FROM graph
-      WHERE (lRow = ? AND lTable = ?) OR (rRow = ? AND rTable = ?)
-    ''', (rowId, tableId, rowId, tableId))
+      WHERE lRow = ?
+      AND lColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?))
+    ''', (rowId, tableId))
+    self.db.update(f'''
+      DELETE FROM graph
+      WHERE rRow = ?
+      AND rColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?))
+    ''', (rowId, tableId))
     self.invalidate()
     self.db.apply(action)
 

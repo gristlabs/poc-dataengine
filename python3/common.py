@@ -3,22 +3,19 @@ from ctypes import Union
 import time
 from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
 
-DEBUG = False
-STATS = True
+DEBUG = True
+STATS = False
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
-Column = namedtuple('Column', 'tableId colId')
+Node = namedtuple('Node', 'colRef rowId')
 class Edge(NamedTuple):
-  lColumn: Column
+  lColumn: int
   lRow: Any
-  rColumn: Column
+  rColumn: int
   rRow: Any
   type: str = 't'
-  def __str__(self):
-    return f'{self.lColumn.tableId}, {self.lColumn.colId}, {self.lRow} -> {self.rColumn.tableId}, {self.rColumn.colId}, {self.rRow}'
 
 Summary = namedtuple('Summary', 'tableId sourceId columns')
-
 
 
 # Actions
@@ -91,11 +88,3 @@ def print_times(frames: List[Frame]|None = None, indent: int = 0):
       tabs = " " * (indent)
       print(tabs + f'{name}: {count} calls, {total:.3f} total, {avg:.3f} avg')
     print_times(list(frame.kids.values()), indent + 1)
-
-
-if __name__ == '__main__':
-  e = Edge(
-    Column('a', 'b'), 1,
-    Column('c', 'd'), ('A', 'B',  ('A', 'B', 'C', '3'))
-  )
-  print(e)

@@ -35,7 +35,47 @@ class Database(SqlDatabase):
   def prepare(self):
     super().prepare()
     self.update_summaries()
-    
+
+  @measure
+  def colId(self, colRef: int) -> str:
+    try:
+      return self.query(f'''
+        select colId from _grist_Tables_column c
+        where c.id = ?
+      ''', (colRef,)).fetchone()[0]
+    except:
+      raise
+
+  @measure
+  def tableId(self, colRef: int) -> str:
+    try:
+      return self.query(f'''
+        select t.tableId from _grist_Tables_column c
+        join _grist_Tables t on t.id = c.parentId
+        where c.id = ?
+      ''', (colRef,)).fetchone()[0]
+    except:
+      raise
+
+  @measure
+  def Column(self, tableId: str, colId: str) -> int:
+    assert type(tableId) == str and type(colId) == str
+    try:
+      return self.query(f'''
+        select c.id from _grist_Tables_column c
+        join _grist_Tables t on t.id = c.parentId and t.tableId = ?
+        where c.colId = ?
+      ''', (tableId, colId)).fetchone()[0]
+    except:
+      raise
+
+  @measure
+  def siblingRef(self, colRef: int, colId: str) -> int:
+    return self.query(f'''
+      select c2.id from _grist_Tables_column c2
+      join _grist_Tables_column c1 on c1.parentId = c2.parentId and c1.id = ?
+      where c2.colId = ?
+    ''', (colRef, colId)).fetchone()[0]
 
 
   @measure
@@ -63,6 +103,7 @@ class Database(SqlDatabase):
     def invoke():
       self.update(f"CREATE TABLE `{tableId}` (id INTEGER PRIMARY KEY)")
       self.update(f"INSERT INTO _grist_Tables (tableId) VALUES (?)", (tableId,))
+      self.AddColumn(['AddColumn', tableId, 'id', {}])
       if len(action) == 2:
         return
       # Add any other columns from the dict in action[2]
@@ -83,7 +124,8 @@ class Database(SqlDatabase):
     isFormula = colInfo.get('isFormula', False)
     summarySourceCol = colInfo.get('summarySourceCol', 0)
     def invoke():
-      self.update(f"ALTER TABLE `{tableId}` ADD COLUMN `{action[2]}` {dbType}")
+      if colId != 'id':
+        self.update(f"ALTER TABLE `{tableId}` ADD COLUMN `{colId}` {dbType}")
       self.updateMany('''
       INSERT INTO _grist_Tables_column (parentId, colId, type, formula, isFormula, summarySourceCol) VALUES (
         (SELECT id FROM _grist_Tables WHERE tableId = ?), ?, ?, ?, ?, ?
@@ -100,8 +142,8 @@ class Database(SqlDatabase):
     values = list(convert(val) for val in info.values())
     def invoke():
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
-      changed = tuple((tableId, colId, rowId) for colId in info.keys()) + ((tableId, 'id', rowId),)
-      self.updateMany(f"INSERT OR IGNORE INTO `changes` (tableId, colId, rowId) VALUES (?, ?, ?)", changed)
+      changed = tuple((self.Column(tableId, colId), rowId) for colId in info.keys()) + ((self.Column(tableId, 'id'), rowId),)
+      self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
       return rowId
     return self.tran(invoke)
     
@@ -118,9 +160,9 @@ class Database(SqlDatabase):
       if prev == tuple(values):
         return
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])
-      changed = [(tableId, colId, rowId) for index, colId in enumerate(info.keys()) if prev[index] != values[index]]
+      changed = [(self.Column(tableId, colId), rowId) for index, colId in enumerate(info.keys()) if prev[index] != values[index]]
       if changed:
-        self.updateMany(f"INSERT OR IGNORE INTO `changes` (tableId, colId, rowId) VALUES (?, ?, ?)", changed)
+        self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
     self.tran(invoke)
 
 
