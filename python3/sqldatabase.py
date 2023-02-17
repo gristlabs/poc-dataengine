@@ -122,6 +122,60 @@ class SqlDatabase:
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS generic_graph AS {EMPTY_GRAPH}')
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS order_graph AS {EMPTY_GRAPH}')
 
+    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_generic AS
+
+      select
+        lt.tableId as l_tableId,
+        l.colId as l_colId,
+        l.id as l_colRef,
+        g.lRow as l_rowId,
+
+        rt.tableId as r_tableId,
+        r.colId as r_colId,
+        r.id as r_colRef,
+        g.rRow as r_rowId
+      from generic_graph g
+      join _grist_Tables_column as l on l.id = lColumn
+      join _grist_Tables_column as r on r.id = rColumn
+      join _grist_Tables as lt on lt.id = l.parentId
+      join _grist_Tables as rt on rt.id = r.parentId
+    
+    ''')
+
+
+    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_graph AS
+
+      select
+        lt.tableId as l_tableId,
+        l.colId as l_colId,
+        l.id as l_colRef,
+        g.lRow as l_rowId,
+
+        rt.tableId as r_tableId,
+        r.colId as r_colId,
+        r.id as r_colRef,
+        g.rRow as r_rowId
+      from graph g
+      join _grist_Tables_column as l on l.id = lColumn
+      join _grist_Tables_column as r on r.id = rColumn
+      join _grist_Tables as lt on lt.id = l.parentId
+      join _grist_Tables as rt on rt.id = r.parentId
+    
+    ''')
+
+    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_changes AS
+
+      select 
+        lt.tableId as tableId,
+        l.colId as colId,
+        l.id as colRef,
+        c.rowId as rowId
+      from changes c
+      join _grist_Tables_column as l on l.id = c.colRef
+      join _grist_Tables as lt on lt.id = l.parentId
+    
+    ''')
+
 
   def _configure(self):
     self._sql.isolation_level = None

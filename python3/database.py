@@ -58,7 +58,7 @@ class Database(SqlDatabase):
       raise
 
   @measure
-  def Column(self, tableId: str, colId: str) -> int:
+  def colRef(self, tableId: str, colId: str) -> int:
     assert type(tableId) == str and type(colId) == str
     try:
       return self.query(f'''
@@ -142,7 +142,7 @@ class Database(SqlDatabase):
     values = list(convert(val) for val in info.values())
     def invoke():
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
-      changed = tuple((self.Column(tableId, colId), rowId) for colId in info.keys()) + ((self.Column(tableId, 'id'), rowId),)
+      changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys()) + ((self.colRef(tableId, 'id'), rowId),)
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
       return rowId
     return self.tran(invoke)
@@ -160,7 +160,7 @@ class Database(SqlDatabase):
       if prev == tuple(values):
         return
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])
-      changed = [(self.Column(tableId, colId), rowId) for index, colId in enumerate(info.keys()) if prev[index] != values[index]]
+      changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(info.keys()) if prev[index] != values[index]]
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
     self.tran(invoke)

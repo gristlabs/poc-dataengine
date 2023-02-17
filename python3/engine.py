@@ -170,12 +170,12 @@ class Engine:
       # Recalculate new rows
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (colRef, rowId)
-        SELECT c.id, id as rowId
-        FROM `{sum_table}`
-        JOIN _grist_Tables t ON t.tableId = '{sum_table}'
-        JOIN _grist_Tables_column c ON c.parentId = t.id AND c.colId = 'group'
-        WHERE `group` IS NULL
-      ''')
+        SELECT
+          (SELECT id FROM _grist_Tables_column WHERE parentId = (SELECT id from _grist_Tables WHERE tableId = ?) AND colId = 'group'),
+          T.id as rowId
+        FROM `{sum_table}` T
+        WHERE T.`group` IS NULL
+      ''', (sum_table,))
   
   @measure
   def getNextCells(self):
@@ -221,7 +221,7 @@ class Engine:
     tableId = action[1]
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
-        addEdge(self.db, Edge(db.Column(tableId, colId), '*', db.Column(tableId, "id"), 'n'))
+        addEdge(self.db, Edge(db.colRef(tableId, colId), '*', db.colRef(tableId, "id"), 'n'))
 
 
   @measure
@@ -240,7 +240,7 @@ class Engine:
     self.readSchema()
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
-      addEdge(self.db, Edge(db.Column(tableId, colId), '*', db.Column(tableId, "id"), 'n'))
+      addEdge(self.db, Edge(db.colRef(tableId, colId), '*', db.colRef(tableId, "id"), 'n'))
       # Recalc a whole column
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (colRef, rowId)
@@ -288,7 +288,7 @@ class Engine:
     self.db.update(f'''
       INSERT OR IGNORE INTO changes (colRef, rowId)
       VALUES (?, ?)
-    ''', (self.db.Column(tableId, "id"), rowId))
+    ''', (self.db.colRef(tableId, "id"), rowId))
     self.invalidate()
     self.db.apply(action)
 

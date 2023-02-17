@@ -185,11 +185,11 @@ def generate_filter_edges(db: Database, multi: Set[int] = set()):
         T1.id as lRow,
         {filter[1]} as rColumn,
         T2.id as rRow
-      FROM {db.tableId(filter[0])} as T1, {db.tableId(filter[2])} as T2
+      FROM {db.tableId(filter[0])} as T1, {db.tableId(filter[1])} as T2
       JOIN graph g on T1.id = g.lRow
-       and g.lColumn = '{filter[1]}'
-       and g.rColumn = '{filter[3]}'
-      WHERE T2.{db.tableId(filter[3])} = g.filter
+       and g.lColumn = '{filter[0]}'
+       and g.rColumn = '{filter[1]}'
+      WHERE T2.{db.colId(filter[1])} = g.filter
     ''')
   return parts
 
@@ -221,8 +221,8 @@ def addEdge(db: Database, e: Edge):
   rRow = e.rRow
   filter = ''
 
-  if type(lRow) == int and isinstance(e.rRow, tuple) and len(rRow) == 4: # Filter
-    filter = rRow[3]
+  if type(lRow) == int and isinstance(e.rRow, tuple) and len(rRow) == 3: # Filter
+    filter = rRow[2]
     rRow = '*' if filter else 0
   else:
     if rRow == 'n' or rRow == '*' or type(rRow) == int:

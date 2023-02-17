@@ -145,8 +145,8 @@ class UserTable:
       # This cell depends on id column in rows that are stored in this cell
       byId = Edge(
         scope.colRef, '*',
-        db.Column(self.tableId, 'id'), # Depends on id column (for adding and removing)
-        (scope.tableId, scope.colId, 'n')) # In rows that we store in the formula cell in current row
+        db.colRef(self.tableId, 'id'), # Depends on id column (for adding and removing)
+        (scope.colRef, 'n')) # In rows that we store in the formula cell in current row
       
       addEdge(self.scope.db, byId)
 
@@ -155,10 +155,10 @@ class UserTable:
         byFilter = Edge(
           scope.colRef, # Formula column
           '*', # In all rows
-          db.Column(self.tableId, filterCol), # depends on the column that we are testing
-          (db.Column(self.tableId, 'id'), # In rows (read from the id column)
-            db.Column(self.tableId, filterCol), # Where filterCol has a value
-            (scope.tableId, filterCol, 'n') # That can be read from this table filterCol column in current row
+          db.colRef(self.tableId, filterCol), # depends on the column that we are testing
+          (db.colRef(self.tableId, 'id'), # In rows (read from the id column)
+            db.colRef(self.tableId, filterCol), # Where filterCol has a value
+            (db.colRef(scope.tableId, filterCol), 'n') # That can be read from this table filterCol column in current row
           )
         )
         addEdge(self.scope.db, byFilter)
@@ -174,7 +174,7 @@ class UserTable:
         # And test if those were resolved before, unfortunately those are cell level direct dependencies
         byValue = Edge(
           self.scope.colRef, self.scope.node.rowId,
-          db.Column(self.tableId, filterCol), rowId
+          db.colRef(self.tableId, filterCol), rowId
         )
         
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
@@ -184,7 +184,7 @@ class UserTable:
       # Now inform that we had a dependency on that record (for removals)
       byId = Edge(
         self.scope.colRef, self.scope.node.rowId,
-        db.Column(self.tableId, 'id'), rowId
+        db.colRef(self.tableId, 'id'), rowId
       )
       addEdge(self.scope.db, byId)
 
@@ -192,7 +192,9 @@ class UserTable:
     for filterCol, filterValue in kwargs.items():
       byFilter = Edge(
         scope.colRef, scope.rowId,
-        db.Column(self.tableId, filterCol), (db.Column(scope.tableId, 'id'), db.Column(scope.tableId, filterCol), filterValue)
+        db.colRef(self.tableId, filterCol), (
+          db.colRef(scope.tableId, 'id'), db.colRef(scope.tableId, filterCol), filterValue
+        )
       )
       addEdge(self.scope.db, byFilter)
     
@@ -219,7 +221,7 @@ class UserTable:
       # And test if those were resolved before, unfortunately those are cell level direct dependencies
       byValue = Edge(
         self.scope.colRef, self.scope.node.rowId,
-        db.Column(self.tableId, k), rowId
+        db.colRef(self.tableId, k), rowId
       )
       
       # Lookups are different, they are allowed to be recalculated 2 times as they don't report
@@ -228,14 +230,14 @@ class UserTable:
 
       byFilter = Edge(
         self.scope.colRef, self.scope.node.rowId,
-        db.Column(self.tableId, k), (db.Column(self.tableId, 'id'), db.Column(self.tableId, k), v)
+        db.colRef(self.tableId, k), (db.colRef(self.tableId, 'id'), db.colRef(self.tableId, k), v)
       )
       addEdge(self.scope.db, byFilter)
 
     # Now inform that we had a dependency on that record (for removals)
     byId = Edge(
       self.scope.colRef, self.scope.node.rowId,
-      db.Column(self.tableId, 'id'), rowId
+      db.colRef(self.tableId, 'id'), rowId
     )
     addEdge(self.scope.db, byId)
 
@@ -261,7 +263,7 @@ class Rec:
     field = Cell(self.tableId, name, self.rowId)
 
     # First check if scope even knows about this requirement, that we need a column from a current row.
-    fieldNode = Node(db.Column(field.tableId, field.colId), self.relation)
+    fieldNode = Node(db.colRef(field.tableId, field.colId), self.relation)
 
     # Now check if we have this edge in our scope, this is a relative edge.
     

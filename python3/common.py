@@ -55,6 +55,25 @@ class Frame:
 current: Frame = Frame('root', None)
 
 
+def cache(func):
+  def wrapper(self, *args, **kwargs):
+    cache = getattr(self, '_cache', None)
+    if cache is None:
+      cache = self._cache = {}
+    key = (args, tuple(kwargs.items()))
+    if key in cache:
+      return cache[key]
+    result = func(*args, **kwargs)
+    cache[key] = result
+    return result
+  return wrapper
+
+
+def clear_cache(rec):
+  if hasattr(rec, '_cache'):
+    delattr(rec, '_cache')
+
+
 def measure(func):
   if not STATS:
     return func
