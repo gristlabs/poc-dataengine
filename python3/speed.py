@@ -4,10 +4,10 @@ from common import print_times
 from database import Database
 from engine import Engine
 
-count = 20_000
+count = 100_000
 
 def main(file):
-  with Database(file, True) as db:
+  with Database("speed.db", True) as db:
     with Engine(db) as en:
       en.apply([
         ['AddTable', 'Orders'],
@@ -16,15 +16,20 @@ def main(file):
         ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
       ])
 
-      # Generate many orders
-      for i in range(count):
-        db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+      en.apply(['AddRecord', 'Orders', None, {'Price': 0}])
+
+      def add():
+        # Generate many orders
+        for i in range(count):
+          db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+      
+      db.tran(add)
       
       # Start measuring time
       start = time.time()
 
       # And now recalculate
-      en.recalculate()
+      # en.recalculate()
 
       # Stop measuring time
       end = time.time()

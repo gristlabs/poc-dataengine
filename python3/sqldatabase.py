@@ -25,8 +25,9 @@ class SqlDatabase:
       else:
         return runner.execute(sql, arg)
     except sqlite3.OperationalError as error:
-      print(sql)
-      print(error)
+      if DEBUG:
+        print(sql)
+        print(error)
       raise error
 
 
@@ -35,8 +36,9 @@ class SqlDatabase:
       runner = self.cursor if self.cursor else self._sql
       return runner.executemany(sql, arg)
     except sqlite3.OperationalError as error:
-      print(sql)
-      print(error)
+      if DEBUG:
+        print(sql)
+        print(error)
       raise error
 
 
@@ -45,7 +47,8 @@ class SqlDatabase:
       runner = self.cursor if self.cursor else self._sql
       return runner.execute(sql, arg) if arg else runner.execute(sql)
     except BaseException as error:
-      print("Error in query: " + sql)
+      if DEBUG:
+        print("Error in query: " + sql)
       raise error
 
 
@@ -76,7 +79,18 @@ class SqlDatabase:
 
 
   def _create_schema(self):
-    self._sql.execute('CREATE TABLE IF NOT EXISTS changes (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
+    self._sql.execute('''
+      CREATE TABLE IF NOT EXISTS changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        colRef INTEGER,
+        rowId INTEGER
+      )''')
+    self._sql.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS "changes_idx" ON "changes" (
+        "colRef",
+        "rowId"
+      )
+    ''')
     self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
@@ -103,6 +117,8 @@ class SqlDatabase:
         "type"
       )
     ''')
+
+    
 
     self._sql.execute('''
       CREATE INDEX IF NOT EXISTS graph_direct ON graph (
@@ -181,7 +197,7 @@ class SqlDatabase:
     self._sql.isolation_level = None
     if not DEBUG:
       self._sql.execute('PRAGMA encoding="UTF-8"')
-      self._sql.execute('PRAGMA journal_mode = WAL;')
+      # self._sql.execute('PRAGMA journal_mode = WAL;')
       self._sql.execute('PRAGMA synchronous = OFF;')
       self._sql.execute('PRAGMA trusted_schema = OFF;')
 

@@ -11,7 +11,8 @@ class Database(SqlDatabase):
     try:
       self.update(sql, args)
     except BaseException as error:
-      print("Ignoring error: " + str(error))
+      if DEBUG:
+        print("Ignoring error: " + str(error))
       
 
   def changes(self):
@@ -36,24 +37,44 @@ class Database(SqlDatabase):
     super().prepare()
     self.update_summaries()
 
+  def clear_cache(self):
+    self.cache = dict()
+
   @measure
   def colId(self, colRef: int) -> str:
     try:
-      return self.query(f'''
+      id = self.cache.get(('colId', colRef))
+      if id:
+        return id
+
+      id = self.query(f'''
         select colId from _grist_Tables_column c
         where c.id = ?
       ''', (colRef,)).fetchone()[0]
+
+      self.cache[('colId', colRef)] = id
+
+      return id
     except:
       raise
 
   @measure
   def tableId(self, colRef: int) -> str:
     try:
-      return self.query(f'''
+
+      id = self.cache.get(('tableId', colRef))
+      if id:
+        return id
+
+      id =  self.query(f'''
         select t.tableId from _grist_Tables_column c
         join _grist_Tables t on t.id = c.parentId
         where c.id = ?
       ''', (colRef,)).fetchone()[0]
+
+      self.cache[('tableId', colRef)] = id
+
+      return id
     except:
       raise
 
@@ -61,21 +82,39 @@ class Database(SqlDatabase):
   def colRef(self, tableId: str, colId: str) -> int:
     assert type(tableId) == str and type(colId) == str
     try:
-      return self.query(f'''
+      ref = self.cache.get(f'_colRef_{tableId}_{colId}')
+      if ref:
+        return ref
+
+      ref = self.query(f'''
         select c.id from _grist_Tables_column c
         join _grist_Tables t on t.id = c.parentId and t.tableId = ?
         where c.colId = ?
       ''', (tableId, colId)).fetchone()[0]
+
+      self.cache[f'_colRef_{tableId}_{colId}'] = ref
+
+      return ref
     except:
       raise
 
+
+
   @measure
   def siblingRef(self, colRef: int, colId: str) -> int:
-    return self.query(f'''
+    ref = self.cache.get(f'_siblingRef_{colRef}_{colId}')
+    if ref:
+      return ref
+
+    ref = self.query(f'''
       select c2.id from _grist_Tables_column c2
       join _grist_Tables_column c1 on c1.parentId = c2.parentId and c1.id = ?
       where c2.colId = ?
     ''', (colRef, colId)).fetchone()[0]
+
+    self.cache[f'_siblingRef_{colRef}_{colId}'] = ref
+
+    return ref
 
 
   @measure
@@ -110,6 +149,7 @@ class Database(SqlDatabase):
       for colId, colInfo in action[2].items():
         self.AddColumn(['AddColumn', tableId, colId, colInfo])
     self.tran(invoke)
+    self.clear_cache()
 
 
   def AddColumn(self, action):
@@ -132,6 +172,7 @@ class Database(SqlDatabase):
       )
       ''', [(tableId, colId, type, formula, isFormula, summarySourceCol)])
     self.tran(invoke)
+    self.clear_cache()
 
 
   def AddRecord(self, action):
@@ -203,7 +244,10 @@ class Database(SqlDatabase):
 
       self.update_summaries()
 
+    self.clear_cache()
     db.tran(invoke)
+    self.clear_cache()
+
 
   def update_summaries(self):
     # Fix up summary tables
