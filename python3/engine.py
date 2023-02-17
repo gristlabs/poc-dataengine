@@ -80,7 +80,8 @@ class Engine:
     while self.recalculateBatch():
       if "STATS" in os.environ or limit or True:
         length = self.db.query("select count(*) as cnt from recalc").fetchone()[0]
-        print("Query length: {}".format(length))
+        if length != 0:
+          print("Query length: {}".format(length))
         if limit:
           if last_size is None:
             last_size = length
