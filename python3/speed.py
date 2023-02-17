@@ -1,8 +1,10 @@
 import time
+from traceback import print_stack
+from common import print_times
 from database import Database
 from engine import Engine
 
-count = 100_000
+count = 50_000
 
 def main(file):
   with Database(file, True) as db:
@@ -33,3 +35,4 @@ def main(file):
 if __name__ == "__main__":
   # os.unlink(file) if os.path.exists(file) else None
   main("speed.db")
+  print_times()

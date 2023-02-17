@@ -13,6 +13,8 @@ class SqlDatabase:
       os.unlink(filename + "-shm") if os.path.exists(filename + "-shm") else None
       os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
       os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
+    
+    self.cache = dict()
 
 
   def update(self, sql, arg: Any=None):
@@ -86,18 +88,36 @@ class SqlDatabase:
     # Schema for graph
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS graph (
-      trigger BOOL DEFAULT 1,
-      type TEXT,
+      type TEXT default 't',
       lTable TEXT,
       lColumn TEXT,
-      lRow INTEGER DEFAULT 0,
+      lRow INTEGER,
       rTable TEXT,
       rColumn TEXT,
-      rRow INTEGER DEFAULT 0,
-      relation TEXT DEFAULT NULL,
-      filter BLOB DEFAULT NULL,
-      PRIMARY KEY(trigger, type, lTable, lColumn, lRow, rTable, rColumn, rRow, relation, filter))
+      rRow INTEGER,
+      filter BLOB DEFAULT '',
+      PRIMARY KEY(type, lTable, lColumn, lRow, rTable, rColumn, rRow, filter))
     ''')
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS "_grist_Tables_column_parent" ON "_grist_Tables_column" (
+        "parentId",
+        "type"
+      )
+    ''')
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_direct ON graph (
+        type, typeof(lRow), typeof(rRow)
+      )
+    ''')
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_filter ON graph (
+        type, filter is not null
+      )
+    ''')
+
     
     EMPTY_GRAPH = 'SELECT 1 as lTable, 1 as lColumn, 1 as rTable, 1 as rColumn, 1 as lRow, 1 as rRow, NULL as value FROM (SELECT 1 WHERE 0)'
 

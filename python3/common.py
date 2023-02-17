@@ -1,36 +1,25 @@
 from collections import namedtuple
 from ctypes import Union
-from typing import Any, NamedTuple, NotRequired, TypedDict
+import time
+from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
 
 DEBUG = False
+STATS = True
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
-Exp = namedtuple('Cell', 'tableId colId rowId type')
 Column = namedtuple('Column', 'tableId colId')
-Edge = namedtuple('Edge', 'trigger type lTable lColumn lRow rTable rColumn rRow relation filter')
+class Edge(NamedTuple):
+  lColumn: Column
+  lRow: Any
+  rColumn: Column
+  rRow: Any
+  type: str = 't'
+  def __str__(self):
+    return f'{self.lColumn.tableId}, {self.lColumn.colId}, {self.lRow} -> {self.rColumn.tableId}, {self.rColumn.colId}, {self.rRow}'
 
 Summary = namedtuple('Summary', 'tableId sourceId columns')
 
-def RelativeEdge(lColumn: Column, rColumn: Column, relation: Any = 'n'):
-  assert len(lColumn) == 2
-  assert len(rColumn) == 2
-  assert isinstance(relation, str) or isinstance(relation, tuple)
-  edge = Edge(True, 'n', lColumn.tableId, lColumn.colId, 0, rColumn.tableId, rColumn.colId, 0, relation, None)
-  return edge
 
-def DirectEdge(lCell: Cell, rCell: Cell):
-  assert len(lCell) == 3
-  assert len(rCell) == 3
-  edge = Edge(True, 'd', *lCell, *rCell, None, None)
-  assert edge.relation is None
-  return edge
-
-def DirectFilter(lCell: Cell, rColumn: Column, filter: Any):
-  assert len(lCell) == 3
-  assert len(rColumn) == 2
-  edge = Edge(True, 'f', *lCell, *rColumn, 0, None, filter)
-  assert edge.relation is None
-  return edge
 
 # Actions
 
@@ -57,3 +46,55 @@ def decode_object(value):
 
 def rel(*args):
   return args
+
+class Frame:
+  def __init__(self, name: str, parent):
+    self.total: float = 0
+    self.name = name
+    self.parent = parent
+    self.count: int = 0
+    self.kids: Dict[str, Frame] = {}
+
+current: Frame = Frame('root', None)
+
+
+def measure(func):
+  if not STATS:
+    return func
+  name = func.__name__
+  def wrapper(*args, **kwargs):
+    global current
+    start = time.time()
+    my = current.kids.get(name)
+    if not my:
+      my = Frame(name, current)
+      current.kids[name] = my
+    current = my    
+    try:
+      return func(*args, **kwargs)
+    finally:
+      elapsed = time.time() - start
+      current.total += elapsed
+      current.count += 1
+      current = current.parent
+  return wrapper
+
+
+def print_times(frames: List[Frame]|None = None, indent: int = 0):
+  frames = list(current.kids.values()) if frames is None else frames
+  for frame in sorted(frames, key=lambda x: x.total, reverse=True):
+    count = frame.count
+    total = frame.total
+    name = frame.name
+    avg = total / count
+    tabs = " " * (indent)
+    print(tabs + f'{name}: {count} calls, {total:.3f} total, {avg:.3f} avg')
+    print_times(list(frame.kids.values()), indent + 1)
+
+
+if __name__ == '__main__':
+  e = Edge(
+    Column('a', 'b'), 1,
+    Column('c', 'd'), ('A', 'B',  ('A', 'B', 'C', '3'))
+  )
+  print(e)

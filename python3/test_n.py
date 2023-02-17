@@ -1,11 +1,12 @@
 import unittest
+from common import print_times
 
 from database import Database
 from engine import Engine
 
 class BasicTest(unittest.TestCase):
   def test_formulas(self):
-    with Database() as db:
+    with Database("n.db", True) as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Orders"])
         en.apply(["AddColumn", "Orders", "Price", {}])
@@ -17,4 +18,7 @@ class BasicTest(unittest.TestCase):
         self.assertEqual(db.query("select Total from Orders").fetchone()[0], 30)
 
 if __name__ == '__main__':
-  unittest.main()
+  try:
+    unittest.main()
+  finally:
+    print_times()

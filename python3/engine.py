@@ -3,9 +3,9 @@ import os
 from typing import List
 from builder import replace_dollar_attrs
 
-from common import Cell, Column, RelativeEdge, Summary
+from common import Cell, Column, Edge, Summary, measure
 from database import Database
-from graph import addEdge, get_edges
+from graph import addEdge, get_trigger_relative_edges
 from scope import Scope, UnresolvedCellError
 
 class Engine:
@@ -34,6 +34,7 @@ class Engine:
       }
 
 
+  @measure
   def formula(self, tableId, colId):
     try:
       return self.tables[tableId][colId]["formula"] if self.tables[tableId][colId]["isFormula"] else None
@@ -42,6 +43,7 @@ class Engine:
       raise e
 
 
+  @measure
   def apply(self, action):
     # Test if this is list of actions not a single action
     if isinstance(action[0], list):
@@ -71,6 +73,7 @@ class Engine:
     return result
 
 
+  @measure
   def recalculate(self, limit=None):
     last_size = None
     read = 0
@@ -87,6 +90,7 @@ class Engine:
             break
 
 
+  @measure
   def recalculateBatch(self):
     return self.db.tran(self.recalculateBatchTran)
 
@@ -108,7 +112,7 @@ class Engine:
 
     # Update cells
     for cell in nextCells:
-      result = self.evaluate(cell)
+      result = self.execute_formula(cell)
       if result == "retry":
         break
       self.db.apply(result)
@@ -120,6 +124,7 @@ class Engine:
     return True
 
 
+  @measure
   def removeFromRecalc(self, recalculated):
     for cell in recalculated:
       self.db.update('''
@@ -128,6 +133,7 @@ class Engine:
       ''', cell)
 
 
+  @measure
   def invalidate(self):
     try:
       # Insert records to summary tables that are not there yet
@@ -161,6 +167,7 @@ class Engine:
       raise e
 
   
+  @measure
   def getNextCells(self):
     result = self.db.query('''
       select r1.tableId, r1.colId, r1.rowId from recalc r1
@@ -174,39 +181,45 @@ class Engine:
     return [Cell(x[0], x[1], x[2]) for x in result.fetchall()]
 
 
+  @measure
   def prepareScope(self):
     self.scope = Scope()
     self.scope.db = self.db
     self.scope.addSchema(self.tables)
-    self.scope.addEdges(get_edges(self.db))
+    self.scope.addEdges(get_trigger_relative_edges(self.db))
 
 
-  def evaluate(self, cell):
+  @measure
+  def execute_formula(self, cell):
     formula = self.formula(cell.tableId, cell.colId)
+    assert type(formula) == str, "Formula is not a string: {}".format(formula)
+    assert formula
     try:
-      self.scope.cell = cell
-      result = self.scope.evaluate(formula)
+      result = self.scope.evaluate(cell, formula)
       return result
     except UnresolvedCellError as e:
       addEdge(self.db, e.edge)
       return "retry"
 
 
+  @measure
   def AddTable(self, action):
     self.db.apply(action)
     self.readSchema()
-    # If we added any formula columns, make it depend on id column.
+        # If we added any formula columns, make it depend on id column.
     tableId = action[1]
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
-        addEdge(self.db, RelativeEdge(Column(tableId, colId), Column(tableId, "id")))
+        addEdge(self.db, Edge(Column(tableId, colId), '*', Column(tableId, "id"), 'n'))
 
 
+  @measure
   def AddSummary(self, action: list):
     self.db.AddSummary(action)
     self.readSchema()
 
 
+  @measure
   def AddColumn(self, action: list):
     tableId = action[1]
     colId = action[2]
@@ -215,14 +228,13 @@ class Engine:
     self.readSchema()
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
-      addEdge(self.db, RelativeEdge(Column(tableId, colId), Column(tableId, "id")))
+      addEdge(self.db, Edge(Column(tableId, colId), '*', Column(tableId, "id"), 'n'))
       # Recalc whole column
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (tableId, colId, rowId)
         SELECT '{tableId}', '{colId}', id
         FROM {tableId}
       ''')
-
 
   
   def Calculate(self, action):
@@ -253,9 +265,6 @@ class Engine:
     self.db.tran(inTran)
 
 
-
-
-
   def DeleteRecord(self, action):
     tableId = action[1]
     rowId = action[2]
@@ -282,9 +291,6 @@ class Engine:
     ''', (rowId, tableId, rowId, tableId))
     self.invalidate()
     self.db.apply(action)
-
-
-
 
 
   def __enter__(self):

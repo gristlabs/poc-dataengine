@@ -5,7 +5,7 @@ import inspect
 import json
 import textwrap
 from typing import Any, List
-from common import DEBUG, Cell, Column, DirectEdge, DirectFilter, Edge, Exp, RelativeEdge
+from common import DEBUG, Cell, Column, Edge, measure
 from database import Database
 from graph import addEdge
 import functions
@@ -17,8 +17,19 @@ class Scope:
     self.data = dict()
     self.tables = dict()
     self.cell: Cell
+    self.column: Column
+    self.id: Column
     self.db: Database
 
+    self.context = dict()
+    context = self.context
+    context['table'] = SummaryTable
+    for name, obj in inspect.getmembers(functions):
+      if inspect.isfunction(obj):
+        context[name] = obj
+    
+
+  @measure
   def addEdges(self, edges):
     self.edges.clear()
     for edge in edges:
@@ -38,20 +49,21 @@ class Scope:
   def hasHelperColumn(self, column: Column):
     return column.colId in self.tables[column.tableId]
 
+  @measure
   def resolve(self, cell: Cell):
     return self.db.resolve(cell)
 
-  def evaluate(self, formula):
-    if self.cell is None:
-      raise Exception("Current cell not set")
-
-    cell: Cell = self.cell
+  @measure
+  def evaluate(self, cell: Cell, formula: str):
+    self.cell = cell
+    self.column = Column(cell.tableId, cell.colId)
 
     # Before even start, make sure we depend on the id column
-    edge = RelativeEdge(
-        Column(cell.tableId, cell.colId),
-        Column(cell.tableId, 'id'),
-        'n')
+    edge = Edge(
+      self.column, '*',
+      Column(cell.tableId, 'id'), 'n'
+    )
+
     if edge not in self.edges:
       raise UnresolvedCellError(edge)
 
@@ -61,32 +73,18 @@ class Scope:
     # Create a dynamic record
     rec = Rec(self, self.cell.tableId, self.cell.rowId, 'n')
 
-    # Create all lookups for other tables
-    context = dict()
+    context = self.context
     context['rec'] = rec
-    context['table'] = Table
-
-    for name, obj in inspect.getmembers(functions):
-      if inspect.isfunction(obj):
-        context[name] = obj
-
     for tableId in self.tables:
       context[tableId] = UserTable(tableId, self)
 
-    # if DEBUG:
-    print(f'Cell {self.cell} Formula: {formula}')
+    if DEBUG:
+      print(f'Cell {self.cell} Formula: {formula}')
 
     # Evaluate the formula
 
-    code_obj: Any = cache.get(formula, None)
-    if code_obj is None:
-      body = make_formula_body(formula, '').get_text()
-      body = 'def f():\n' + textwrap.indent(body, '  ')
-      code_obj = compile(body, 'formula', 'exec')
-      cache[formula] = code_obj
-   
-    exec(code_obj, context)
-    result = context["f"]()
+    code_obj = self.compile(formula)
+    result = self.run_formula(code_obj)
 
     # If result is a rec, return its id
     if isinstance(result, (Rec, RecList)):
@@ -96,7 +94,23 @@ class Scope:
       result = datetime.datetime.timestamp(result)
 
     return ['UpdateRecord', cell.tableId, cell.rowId, {cell.colId: result}]
+  
 
+  @measure
+  def compile(self, formula: str):
+    code_obj: Any = cache.get(formula, None)
+    if code_obj is None:
+      body = make_formula_body(formula, '').get_text()
+      body = 'def f():\n' + textwrap.indent(body, '  ')
+      code_obj = compile(body, 'formula', 'exec')
+      cache[formula] = code_obj
+    return code_obj
+
+  @measure
+  def run_formula(self, code_obj):
+    context = self.context
+    exec(code_obj, context)
+    return context['f']()
 
 class UserTable:
   def __init__(self, tableId: str, scope: Scope):
@@ -104,6 +118,7 @@ class UserTable:
     self.scope = scope
     self.cell = scope.cell
 
+  @measure
   def lookupRecords(self, **kwargs):
     # For now we don't support all operation.
     if len(kwargs) == 0:
@@ -119,42 +134,67 @@ class UserTable:
     # Lookup dependencies in summary table group column are different as we have a place
     # to store them and they filters. So there is no need to store cell level dependencies for them.
 
-    # formulaCell = self.scope.cell
-    # formulaColumn = Column(formulaCell.tableId, formulaCell.colId)
+    formulaCell = self.scope.cell
+    formulaColumn = self.scope.column
 
-    # if self.scope.cell.colId == 'group':
-    #   # This cell depends on id column in rows that are stored in this cell
-    #   byId = RelativeEdge(formulaColumn, Column(self.tableId, 'id'), 'n')
-    #   addEdge(self.scope.db, byId)
+    if self.scope.cell.colId == 'group':
+      # This cell depends on id column in rows that are stored in this cell
+      byId = Edge(
+        formulaColumn, '*',
+        Column(self.tableId, 'id'), # Depends on id column (for adding and removing)
+        (formulaCell.tableId, formulaCell.colId, 'n')) # In rows that we store in the formula cell in current row
+      
+      addEdge(self.scope.db, byId)
 
-    #   # And on all columns that satisfies the filter
-    #   for k, v in kwargs.items():
-    #     byFilter = RelativeEdge(formulaColumn, Column(self.tableId, k), v)
-    #     addEdge(self.scope.db, byFilter)
+      # And on all columns that satisfies the filter
+      for filterCol, filterValue in kwargs.items():
+        byFilter = Edge(
+          formulaColumn, # Formula column
+          '*', # In all rows
+          Column(self.tableId, filterCol), # depends on the column that we are testing
+          (self.tableId, 'id', # In rows (read from the id column)
+            filterCol, # Where filterCol has a value
+            (formulaCell.tableId, filterCol, 'n') # That can be read from this table filterCol column in current row
+          )
+        )
+        addEdge(self.scope.db, byFilter)
 
-    #   return RecList(self.scope, self.tableId, rowIds, None)
+      # Row ids for each of the record, can be read from this cell
+      relation = (formulaCell.tableId, formulaCell.colId, 'n')
+
+      return RecList(self.scope, self.tableId, rowIds, relation)
 
     for rowId in rowIds:
-      for k, v in kwargs.items():
+      for filterCol, filterValue in kwargs.items():
         # Now inform that we had a dependency on that record and that filters
         # And test if those were resolved before, unfortunately those are cell level direct dependencies
-        byValue = DirectEdge(self.scope.cell, Cell(self.tableId, k, rowId))
+        byValue = Edge(
+          self.scope.column, self.scope.cell.rowId,
+          Column(self.tableId, filterCol), rowId
+        )
         
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
         # a dependency upfront.
         addEdge(self.scope.db, byValue)
 
       # Now inform that we had a dependency on that record (for removals)
-      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
-      addEdge(self.scope.db, byValue)
+      byId = Edge(
+        self.scope.column, self.scope.cell.rowId,
+        Column(self.tableId, 'id'), rowId
+      )
+      addEdge(self.scope.db, byId)
 
 
-    for k, v in kwargs.items():
-      byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
+    for filterCol, filterValue in kwargs.items():
+      byFilter = Edge(
+        formulaColumn, formulaCell.rowId,
+        Column(self.tableId, filterCol), (formulaCell.tableId, 'id', filterCol, filterValue)
+      )
       addEdge(self.scope.db, byFilter)
     
     return RecList(self.scope, self.tableId, rowIds, None)
 
+  @measure
   def lookupOne(self, **kwargs):
     # For new we only support lookups for a single record
     if len(kwargs) == 0:
@@ -171,21 +211,30 @@ class UserTable:
     for k, v in kwargs.items():
       # Now inform that we had a dependency on that record and that filters
       # And test if those were resolved before, unfortunately those are cell level direct dependencies
-      byValue = DirectEdge(self.scope.cell, Cell(self.tableId, k, rowId))
+      byValue = Edge(
+        self.scope.column, self.scope.cell.rowId,
+        Column(self.tableId, k), rowId
+      )
       
       # Lookups are different, they are allowed to be recalculated 2 times as they don't report
       # a dependency upfront.
       addEdge(self.scope.db, byValue)
 
-      byFilter = DirectFilter(self.scope.cell, Column(self.tableId, k), v)
+      byFilter = Edge(
+        self.scope.column, self.scope.cell.rowId,
+        Column(self.tableId, k), (self.tableId, 'id', k, v)
+      )
       addEdge(self.scope.db, byFilter)
 
     # Now inform that we had a dependency on that record (for removals)
-    byValue = DirectEdge(self.scope.cell, Cell(self.tableId, 'id', rowId))
-    addEdge(self.scope.db, byValue)
+    byId = Edge(
+      self.scope.column, self.scope.cell.rowId,
+      Column(self.tableId, 'id'), rowId
+    )
+    addEdge(self.scope.db, byId)
 
     # Now create a new record
-    return Rec(self.scope, self.tableId, rowId, None)
+    return Rec(self.scope, self.tableId, rowId, rowId)
 
     
 class Rec:
@@ -194,31 +243,29 @@ class Rec:
     self.tableId = tableId
     self.rowId = rowId
     self.relation: Cell | str | None = relation
+    self.id = rowId
 
   def __getattr__(self, name: str) -> Any:
-    # It turns out we need some field from the current record.
+    return self.get_field(name)
+
+  @measure
+  def get_field(self, name: str) -> Any:
+     # It turns out we need some field from the current record.
     cell = Cell(self.tableId, name, self.rowId)
 
     # First check if scope even knows about this requirement, that we need a column from a current row.
     relative = Cell(self.tableId, name, self.relation)
 
-    formulaCell = self.scope.cell
-
     # Now check if we have this edge in our scope, this is a relative edge.
-    if self.relation:
-      edge = RelativeEdge(
-        Column(formulaCell.tableId, formulaCell.colId),
-        Column(relative.tableId, relative.colId),
-        self.relation)
-      if edge not in self.scope.edges:
-        raise UnresolvedCellError(edge)
-    else:
-      # If we don't have a relation, this is a direct edge
-      edge = DirectEdge(formulaCell, cell)
-      addEdge(self.scope.db, edge)
+    
+    edge = Edge(
+      self.scope.column, '*',
+      Column(relative.tableId, relative.colId), self.relation)
+    if edge not in self.scope.edges:
+      raise UnresolvedCellError(edge)
     
     # We have this data, so we can get it from the scope using current row value.
-    cellValue = self.scope.resolve(cell)
+    value = self.scope.resolve(cell)
 
     # Most of the time we will return just the value, but sometimes we need to create a dynamic
     # type, for example for reference columns
@@ -229,22 +276,17 @@ class Rec:
       refTable = colType[8:]
       # This new record is connected with the refTable and has id that is stored in the 'name' column.
       # We will also pass the relative path (relative expression) to our selves.
-      return RecList(self.scope, refTable, cellValue, relative)
+      return RecList(self.scope, refTable, value, relative)
 
     # For reference columns, we need to create a new record
     if colType.startswith('Ref'):
       refTable = colType[4:]
       # If the record id is 0, return None (NOTE: this is not the same as in grist)
-      if cellValue == 0:
+      if value == 0:
         return None
       # This new record is connected with the refTable and has id that is stored in the 'name' column.
       # We will also pass the relative path (relative expression) to our selves.
-      return Rec(self.scope, refTable, cellValue, relative)
-
-    # TODO: handle other types (like RefLists, Lookups, Dates so on, for now we pretend they are just Any)
-
-    # For regular column, we just return the value
-    value = self.scope.resolve(cell)
+      return Rec(self.scope, refTable, value, relative)
 
     if colType == 'Date':
       value = datetime.date.fromtimestamp(value)
@@ -252,7 +294,6 @@ class Rec:
       value = datetime.datetime.fromtimestamp(value, tz=datetime.timezone.utc)
     
     return value
-
 
 class UnresolvedCellError(Exception):
   def __init__(self, edge: Edge):
@@ -284,7 +325,8 @@ class RecList:
   def __next__(self):
     value = self._value or []
     if self.n < len(value):
-      result = Rec(self.scope, self.tableId, value[self.n], self.relation)
+      rowId = value[self.n]
+      result = Rec(self.scope, self.tableId, rowId, self.relation or rowId)
       self.n += 1
       return result
     else:
@@ -300,27 +342,9 @@ class RecList:
     return self._value
 
 
-def multiline_eval(expr, context={}):
-  "Evaluate several lines of input, returning the result of the last line"
-  tree = ast.parse(expr)
-  eval_exprs = []
-  exec_exprs = []
-  for module in tree.body:
-      if isinstance(module, ast.Expr):
-          eval_exprs.append(module.value)
-      else:
-          exec_exprs.append(module)
-  exec_expr = ast.Module(exec_exprs, type_ignores=[])
-  exec(compile(exec_expr, 'file', 'exec'), context)
-  results = []
-  for eval_expr in eval_exprs:
-      results.append(eval(compile(ast.Expression((eval_expr)), 'file', 'eval'), context))
-  return '\n'.join([str(r) for r in results])
-
-
 cache = dict()
 
-class Table:
+class SummaryTable:
   @staticmethod
   def getSummarySourceGroup(rec: Any):
     return rec.group

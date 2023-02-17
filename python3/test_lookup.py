@@ -1,11 +1,12 @@
 import unittest
+from common import print_times
 
 from database import Database
 from engine import Engine
 
 class LookupTests(unittest.TestCase):
   def test_lookups(self):
-    with Database() as db:
+    with Database("lookup.db", True) as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Users"])
         en.apply(["AddColumn", "Users", "Email", {"type": "Text"}])
@@ -25,3 +26,4 @@ class LookupTests(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+  print_times()

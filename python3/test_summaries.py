@@ -1,4 +1,5 @@
 import unittest
+from common import print_times
 
 from database import Database
 from engine import Engine
@@ -57,7 +58,10 @@ class SummariesTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-  unittest.main()
+  try:
+    unittest.main()
+  finally:
+    print_times()
 
 
   

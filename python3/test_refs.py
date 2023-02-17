@@ -5,7 +5,7 @@ from engine import Engine
 
 class RefTests(unittest.TestCase):
   def test_refcolumns(self):
-    with Database() as db:
+    with Database("refs.db", True) as db:
       with Engine(db) as en:
         en.apply(["AddTable", "Orders"])
         en.apply(["AddTable", "Rates"])
