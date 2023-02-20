@@ -1,7 +1,7 @@
 import sqlite3
 import os
 from typing import Any
-from common import DEBUG
+from common import DEBUG, measure
 
 class SqlDatabase:
   def __init__(self, filename = ':memory:', overwrite = False):
@@ -14,9 +14,11 @@ class SqlDatabase:
       os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
       os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
     
-    self.cache = dict()
+    self.cache = dict() # schema cache, cleared after every schema action
+    self.data = dict() # data cache, updated regularly, holds up to 10k rows
 
 
+  @measure
   def update(self, sql, arg: Any=None):
     try:
       runner = self.cursor if self.cursor else self._sql
@@ -31,6 +33,7 @@ class SqlDatabase:
       raise error
 
 
+  @measure
   def updateMany(self, sql, arg):
     try:
       runner = self.cursor if self.cursor else self._sql
@@ -42,6 +45,7 @@ class SqlDatabase:
       raise error
 
 
+  @measure
   def query(self, sql, arg=None):
     try:
       runner = self.cursor if self.cursor else self._sql
@@ -81,23 +85,17 @@ class SqlDatabase:
   def _create_schema(self):
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS changes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
         colRef INTEGER,
-        rowId INTEGER
+        rowId INTEGER,
+        PRIMARY KEY(colRef, rowId)
       )''')
-    self._sql.execute('''
-      CREATE UNIQUE INDEX IF NOT EXISTS "changes_idx" ON "changes" (
-        "colRef",
-        "rowId"
-      )
-    ''')
     self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
         (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
-    self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef"	ASC)')
+    self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
 
     # Schema for graph
     self._sql.execute('''
@@ -137,6 +135,8 @@ class SqlDatabase:
 
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS generic_graph AS {EMPTY_GRAPH}')
     self._sql.execute(f'CREATE VIEW IF NOT EXISTS order_graph AS {EMPTY_GRAPH}')
+    self._sql.execute(f'CREATE VIEW IF NOT EXISTS to_invalidate AS select 1 colRef, 2 rowId where 1!=1')
+    self._sql.execute(f'CREATE VIEW IF NOT EXISTS can_invalidate AS select colRef, rowId from recalc')
 
     self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_generic AS
 
@@ -197,7 +197,7 @@ class SqlDatabase:
     self._sql.isolation_level = None
     if not DEBUG:
       self._sql.execute('PRAGMA encoding="UTF-8"')
-      # self._sql.execute('PRAGMA journal_mode = WAL;')
+      self._sql.execute('PRAGMA journal_mode = WAL;')
       self._sql.execute('PRAGMA synchronous = OFF;')
       self._sql.execute('PRAGMA trusted_schema = OFF;')
 

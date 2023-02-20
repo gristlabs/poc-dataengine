@@ -69,11 +69,36 @@ def generate_graphs(db: Database):
   sql = "\n UNION ALL \n".join(parts)
 
   # Insert the graph into the database
-  db.update(f'DROP VIEW generic_graph')
+  db.update(f'DROP VIEW IF EXISTS generic_graph')
   db.update(f'CREATE VIEW generic_graph AS {sql}')
 
+  def wrap(part: str):
+    return f'SELECT p.lColumn as colRef, p.lRow as rowId FROM ({part}) as p JOIN changes c ON c.colRef = p.rColumn AND c.rowId = p.rRow'
+
+  sql = "\n UNION ALL \n".join(wrap(p) for p in parts)
+
+  # Insert the graph into the database
+  db.update(f'DROP VIEW IF EXISTS to_invalidate')
+  db.update(f'CREATE VIEW to_invalidate AS {sql}')
+  
+  db.query('SELECT * FROM to_invalidate LIMIT 1').fetchone()
+
+  def wrap2(part: str):
+    return f'''
+      SELECT l.colRef, l.rowId FROM recalc l
+      LEFT JOIN ({part}) as p on l.colRef = p.lColumn AND l.rowId = p.lRow
+      LEFT JOIN recalc r ON r.colRef = p.rColumn AND r.rowId = p.rRow
+      WHERE r.colRef IS NULL
+      '''
+
+  sql = "\n UNION ALL \n".join(wrap2(p) for p in parts)
+
+  # Insert the graph into the database
+  db.update(f'DROP VIEW IF EXISTS can_invalidate')
+  db.update(f'CREATE VIEW can_invalidate AS {sql}')
+
   # Make sure that it works.
-  db.query('SELECT * FROM generic_graph LIMIT 1').fetchone()
+  db.query('SELECT * FROM can_invalidate LIMIT 1').fetchone()
 
 
 @measure
@@ -94,16 +119,16 @@ def parse_db_expression(rel):
 
 
 @measure
-def get_trigger_relative_edges(db: Database) -> List[Edge]:
+def get_trigger_relative_edges(db: Database) -> Set[Edge]:
 
   if db.cache.get("get_trigger_relative_edges"):
-    return cast(List[Edge], db.cache.get("get_trigger_relative_edges"))
+    return cast(Set[Edge], db.cache.get("get_trigger_relative_edges"))
 
   list = db.query('''
     SELECT type, lColumn, lRow, rColumn, rRow, filter FROM graph
     WHERE type = 't' and typeof(lRow) = 'text' and typeof(rRow) = 'text'
   ''').fetchall()
-  list = read_edges(db, list)
+  list = set(read_edges(db, list))
 
   db.cache["get_trigger_relative_edges"] = list
 
@@ -138,26 +163,64 @@ def read_edges(db:Database, list):
 
 
 @measure
-def relation_filter(db: Database, rel, multi: Set[int], root: Edge):
-  assert rel == 'n' or isinstance(rel, tuple), f'Invalid relation {rel}'
+def generate_edge(db: Database, edge: Edge, multi: Set[int]):
+  join = relation_join(db, edge.rRow, multi, edge)
+  where = relation_filter(db, edge.rRow, multi, edge, 2, 'id')
+
+  sql = f'''
+    SELECT
+      {edge.lColumn} as lColumn,
+      Tn.id as lRow,
+      {edge.rColumn} as rColumn,
+      T1.id as rRow
+    FROM {db.tableId(edge.rColumn)} as T1
+    {join}
+    WHERE {where}
+  '''
+
+  return sql
+
+@measure
+def relation_join(db: Database, rel, multi: Set[int], root: Edge, depth=2):
   if rel == 'n':
-    return f'T1.id'
+    return f'JOIN {db.tableId(root.rColumn)} as Tn'
   else:
     if len(rel) == 2:
       rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
-    returnCol: int = rel[0]
-    filterCol: int = rel[1]
-    filterVal = rel[2]
-    if returnCol in multi:
+    tableId = db.tableId(rel[0])
+    resultCol = db.colId(rel[0])
+    filterCol = db.colId(rel[1])
+
+    if rel[0] in multi:
       return f'''
-        SELECT List.value
-          FROM `{db.tableId(returnCol)}` as T,
-               json_each(`{db.colId(returnCol)}`) as List
-        WHERE T.`{db.colId(filterCol)}` IN ({relation_filter(db, filterVal, multi, root)})'''
+      JOIN (
+        SELECT List.value as `{resultCol}`, `{tableId}`.`{filterCol}`
+        FROM `{tableId}` JOIN json_each(`{tableId}`.`{resultCol}`) as List
+      ) as T{depth}
+      {relation_join(db, rel[2], multi, root, depth+1)}
+    '''
+
     return f'''
-      SELECT `{db.colId(returnCol)}`
-        FROM `{db.tableId(returnCol)}` as T
-        WHERE T.`{db.colId(filterCol)}` IN ({relation_filter(db, filterVal, multi, root)})
+      JOIN (
+        SELECT `{resultCol}`, `{filterCol}`
+        FROM `{tableId}`
+      ) as T{depth}
+      {relation_join(db, rel[2], multi, root, depth+1)}
+    '''
+
+@measure
+def relation_filter(db: Database, rel, multi: Set[int], root: Edge, depth=2, col: str = 'id'):
+  if rel == 'n':
+    return f'T{depth - 1}.`{col}` = Tn.id'
+  else:
+    if len(rel) == 2:
+      rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
+    resultCol = db.colId(rel[0])
+    filterCol = db.colId(rel[1])
+    return f'''
+      T{depth - 1}.`{col}` = T{depth}.`{resultCol}`
+      AND
+      {relation_filter(db, rel[2], multi, root, depth+1, filterCol)}
     '''
 
 
@@ -194,23 +257,16 @@ def generate_filter_edges(db: Database, multi: Set[int] = set()):
   return parts
 
 
-@measure
-def generate_edge(db: Database, edge: Edge, multi: Set[int]):
-  relation = relation_filter(db, edge.rRow, multi, edge)
-
-  sql = f'''
-    SELECT
-      {edge.lColumn} as lColumn,
-      T1.id as lRow,
-      {edge.rColumn} as rColumn,
-      T2.id as rRow
-    FROM {db.tableId(edge.lColumn)} as T1, {db.tableId(edge.rColumn)} as T2
-    WHERE (T2.id in ({relation}))'''
-
-  return sql
 
 @measure
 def addEdge(db: Database, e: Edge):
+
+  # check if we have this edge already
+  if e.lRow == 'n':
+    edges = get_trigger_relative_edges(db)
+    if e in edges:
+      return
+
   trigger = e.type
 
   assert type(e.lColumn) == int and type(e.rColumn) == int, f'Invalid edge {e}'

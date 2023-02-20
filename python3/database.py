@@ -30,7 +30,8 @@ class Database(SqlDatabase):
 
 
   def resolve(self, cell: Cell):
-    return self.query("select `{}` from `{}` where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
+    val = self.query("select `{}` from `{}` where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
+    return val
 
 
   def prepare(self):
@@ -90,11 +91,14 @@ class Database(SqlDatabase):
         select c.id from _grist_Tables_column c
         join _grist_Tables t on t.id = c.parentId and t.tableId = ?
         where c.colId = ?
-      ''', (tableId, colId)).fetchone()[0]
+      ''', (tableId, colId)).fetchone()
 
-      self.cache[f'_colRef_{tableId}_{colId}'] = ref
+      if not ref:
+        raise Exception(f'No such column: {tableId}.{colId}')
 
-      return ref
+      self.cache[f'_colRef_{tableId}_{colId}'] = ref[0]
+
+      return ref[0]
     except:
       raise
 
@@ -171,10 +175,21 @@ class Database(SqlDatabase):
         (SELECT id FROM _grist_Tables WHERE tableId = ?), ?, ?, ?, ?, ?
       )
       ''', [(tableId, colId, type, formula, isFormula, summarySourceCol)])
+
+      self.clear_cache()
+      # If this is a formula column, it depends on the id column
+      if isFormula:
+        colRef = self.colRef(tableId, colId)
+        idRef = self.siblingRef(colRef, 'id')
+        self.update(f'''
+          INSERT OR IGNORE INTO graph (type, lColumn, lRow, rColumn, rRow)
+          VALUES ('t', ?, 'n', ?, 'n')
+        ''', (colRef, idRef))
+
     self.tran(invoke)
-    self.clear_cache()
 
 
+  @measure
   def AddRecord(self, action):
     tableId = action[1]
     info = dict(action[3])
@@ -187,26 +202,31 @@ class Database(SqlDatabase):
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
       return rowId
     return self.tran(invoke)
-    
 
+
+  @measure
   def UpdateRecord(self, action):
     tableId = action[1]
     rowId = action[2]
-    info = dict(action[3])
-    cols = ', '.join(f'`{col}`' for col in info.keys())
-    cols_up = ', '.join((f'`{col}` = ?' for col in info.keys()))
+    info = action[3]
+    keys = info.keys()
+    cols = ', '.join(f'`{col}`' for col in keys)
+    cols_up = ', '.join(f'`{col}` = ?' for col in keys)
     values = list(convert(val) for val in info.values())
-    def invoke():
+
+    @measure
+    def doUpdate():
       prev = self.query(f"SELECT {cols} FROM `{tableId}` WHERE id = ?", (rowId,)).fetchone()
       if prev == tuple(values):
         return
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])
-      changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(info.keys()) if prev[index] != values[index]]
+      changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(keys) if prev[index] != values[index]]
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
-    self.tran(invoke)
+    self.tran(doUpdate)
 
 
+  @measure
   def DeleteRecord(self, action):
     tableId = action[1]
     rowId = action[2]
@@ -288,25 +308,35 @@ def convert(val):
 
 def migrate(file):
   conn = sqlite3.connect(file)
+  try:
+    cursor = conn.cursor()
+    cursor.execute("begin")
 
-  cursor = conn.cursor()
+    # Grist doesn't have id columns, need to add them manually.
 
-  cursor.execute("begin")
 
-  # Read each column and encode all list to JSON arrays
-  tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
+    # Read each column and encode all list to JSON arrays
+    tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
+    for id, tableId in tables:
+      cursor.execute(f'''
+        INSERT INTO _grist_Tables_column (parentId, colId, type, isFormula, formula)
+        VALUES (?, 'id', 'Int', False, '')
+      ''', (id,))
 
-  for id, tableId in tables:
-    columns = cursor.execute("SELECT colId FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
-    for column in columns:
-      colId = column[0]
-      for rowId, val in cursor.execute(f"SELECT id, `{colId}` FROM `{tableId}`").fetchall():
-        if type(val) == bytes:
-          decoded = decode(val)
-          if type(decoded) == list:
-            cursor.execute(f"UPDATE `{tableId}` SET `{colId}` = ? WHERE id = ?", (json.dumps(decoded), rowId))
-
-  # Close the connection to the database
-  cursor.execute("commit")
-  cursor.close()
+      columns = cursor.execute("SELECT colId FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
+      for column in columns:
+        colId = column[0]
+        for rowId, val in cursor.execute(f"SELECT id, `{colId}` FROM `{tableId}`").fetchall():
+          if type(val) == bytes:
+            decoded = decode(val)
+            if type(decoded) == list:
+              cursor.execute(f"UPDATE `{tableId}` SET `{colId}` = ? WHERE id = ?", (json.dumps(decoded), rowId))
+    # Close the connection to the database
+    cursor.execute("commit")
+    cursor.close()
+  except:
+    conn.rollback()
+    raise
+  finally:
+    conn.close()
   conn.close()

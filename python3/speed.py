@@ -4,7 +4,7 @@ from common import print_times
 from database import Database
 from engine import Engine
 
-count = 100_000
+count = 50_000
 
 def main(file):
   with Database("speed.db", True) as db:
@@ -24,12 +24,14 @@ def main(file):
           db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
       
       db.tran(add)
+
+      print(f'Added {count} records')
       
       # Start measuring time
       start = time.time()
 
       # And now recalculate
-      # en.recalculate()
+      en.recalculate()
 
       # Stop measuring time
       end = time.time()

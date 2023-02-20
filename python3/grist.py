@@ -1,4 +1,5 @@
 import os
+from common import print_times
 from database import Database, migrate
 import sys
 import shutil
@@ -30,3 +31,4 @@ if __name__ == "__main__":
   file = sys.argv[1] if len(sys.argv) >= 2 else "./invest.db"
   file = os.path.abspath(file)
   main(file)
+  print_times()

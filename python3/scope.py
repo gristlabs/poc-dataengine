@@ -61,15 +61,6 @@ class Scope:
     self.colId = db.colId(self.colRef)
     self.rowId = node.rowId
 
-    # Before even start, make sure we depend on the id column
-    edge = Edge(
-      self.colRef, '*',
-      db.siblingRef(self.colRef, 'id'), 'n'
-    )
-
-    if edge not in self.edges:
-      raise UnresolvedCellError(edge)
-
     # Dynamic lookup id for this formula (incremented for each formula)
     self.index = 1
 
@@ -191,9 +182,11 @@ class UserTable:
 
     for filterCol, filterValue in kwargs.items():
       byFilter = Edge(
-        scope.colRef, scope.rowId,
-        db.colRef(self.tableId, filterCol), (
-          db.colRef(scope.tableId, 'id'), db.colRef(scope.tableId, filterCol), filterValue
+        scope.colRef, scope.rowId, # Formula column in current row
+        db.colRef(self.tableId, filterCol), # Depends on a lookup column in any row in this table
+        (
+          # Were we can find in the filterCol filterVal
+          db.colRef(self.tableId, 'id'), db.colRef(self.tableId, filterCol), filterValue
         )
       )
       addEdge(self.scope.db, byFilter)
@@ -267,11 +260,16 @@ class Rec:
 
     # Now check if we have this edge in our scope, this is a relative edge.
     
+    left_rel = self.scope.rowId if type(self.relation) == int else 'n'
+
     edge = Edge(
-      self.scope.colRef, '*',
+      self.scope.colRef, left_rel,
       fieldNode.colRef, self.relation)
-    if edge not in self.scope.edges:
+
+    if left_rel == 'n' and not edge in self.scope.edges:
       raise UnresolvedCellError(edge)
+    
+    addEdge(self.scope.db, edge)
     
     # We have this data, so we can get it from the scope using current row value.
     value = self.scope.resolve(field)

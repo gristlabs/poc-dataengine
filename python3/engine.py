@@ -145,9 +145,8 @@ class Engine:
   def invalidate_cells(self):
     self.db.update('''
       INSERT OR IGNORE INTO recalc (colRef, rowId)
-      SELECT lColumn as colRef, lRow as rowId
-      FROM generic_graph
-      JOIN changes ON changes.colRef = generic_graph.rColumn AND changes.rowId = generic_graph.rRow
+      SELECT distinct colRef, rowId
+      FROM to_invalidate
     ''')
 
   @measure
@@ -180,12 +179,7 @@ class Engine:
   @measure
   def getNextCells(self):
     result = self.db.query('''
-      select r1.colRef, r1.rowId from recalc r1
-      where not exists (
-        select 1 from recalc r2
-        join generic_graph o on o.rColumn = r2.colRef and o.rRow = r2.rowId
-        where o.lColumn = r1.colRef and o.lRow = r1.rowId
-      )
+      select distinct * from can_invalidate
       limit 5000
     ''')
     return [Node(x[0], x[1]) for x in result.fetchall()]
