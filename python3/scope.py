@@ -135,7 +135,7 @@ class UserTable:
     if self.scope.colId == 'group':
       # This cell depends on id column in rows that are stored in this cell
       byId = Edge(
-        scope.colRef, '*',
+        scope.colRef, 'n',
         db.colRef(self.tableId, 'id'), # Depends on id column (for adding and removing)
         (scope.colRef, 'n')) # In rows that we store in the formula cell in current row
       
@@ -145,7 +145,7 @@ class UserTable:
       for filterCol, filterValue in kwargs.items():
         byFilter = Edge(
           scope.colRef, # Formula column
-          '*', # In all rows
+          'n', # In all rows
           db.colRef(self.tableId, filterCol), # depends on the column that we are testing
           (db.colRef(self.tableId, 'id'), # In rows (read from the id column)
             db.colRef(self.tableId, filterCol), # Where filterCol has a value

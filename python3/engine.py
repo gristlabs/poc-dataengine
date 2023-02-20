@@ -180,6 +180,7 @@ class Engine:
   def getNextCells(self):
     result = self.db.query('''
       select distinct * from can_invalidate
+      order by rowId, colRef
       limit 5000
     ''')
     return [Node(x[0], x[1]) for x in result.fetchall()]
@@ -215,7 +216,7 @@ class Engine:
     tableId = action[1]
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
-        addEdge(self.db, Edge(db.colRef(tableId, colId), '*', db.colRef(tableId, "id"), 'n'))
+        addEdge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
 
 
   @measure
@@ -234,7 +235,7 @@ class Engine:
     self.readSchema()
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
-      addEdge(self.db, Edge(db.colRef(tableId, colId), '*', db.colRef(tableId, "id"), 'n'))
+      addEdge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
       # Recalc a whole column
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (colRef, rowId)

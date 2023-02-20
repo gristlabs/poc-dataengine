@@ -301,4 +301,5 @@ def addEdge(db: Database, e: Edge):
 
   # TODO: detect if we need to generate a graph for filter edges
   
+  print(f'Generating graph for {e}')
   generate_graphs(db)

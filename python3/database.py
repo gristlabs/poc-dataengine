@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from typing import Any, List
-from common import DEBUG, Cell, Summary, decode, measure
+from common import DEBUG, Cell, Edge, Summary, decode, measure
 from sqldatabase import SqlDatabase
 
 class Database(SqlDatabase):
@@ -177,14 +177,6 @@ class Database(SqlDatabase):
       ''', [(tableId, colId, type, formula, isFormula, summarySourceCol)])
 
       self.clear_cache()
-      # If this is a formula column, it depends on the id column
-      if isFormula:
-        colRef = self.colRef(tableId, colId)
-        idRef = self.siblingRef(colRef, 'id')
-        self.update(f'''
-          INSERT OR IGNORE INTO graph (type, lColumn, lRow, rColumn, rRow)
-          VALUES ('t', ?, 'n', ?, 'n')
-        ''', (colRef, idRef))
 
     self.tran(invoke)
 
