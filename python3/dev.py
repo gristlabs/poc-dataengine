@@ -1,32 +1,49 @@
-import sqlite3
+import time
+from traceback import print_stack
+from common import print_times
+from database import Database
+from engine import Engine
 
+count = 150_000
 
+def main(file):
+  with Database("speed.db", True) as db:
+    with Engine(db) as en:
+      en.apply([
+        ['AddTable', 'Orders'],
+        ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
+        ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
+        ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
+      ])
 
+      en.apply(['AddRecord', 'Orders', None, {'Price': 3}])
 
-# Connect to an SQLite database (or create a new one if it doesn't exist)
-conn = sqlite3.connect('speed.db')
+      def add():
+        # Generate many orders
+        for i in range(count):
+          db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+      
+      db.tran(add)
 
-# Create a table to store JSON data
-g = conn.execute('''
+      print(f'Added {count} records')
+      
+      # Start measuring time
+      start = time.time()
 
-SELECT count(1) FROM (
- SELECT gg.lColumn as colRef, gg.lRow as rowId
- FROM (
-  SELECT
-    3 as lColumn,
-    T1.id as lRow,
-    1 as rColumn,
-    T2.id as rRow
-  FROM Orders as T1, Orders as T2
-  WHERE (T2.id in (T1.id))
- ) gg, changes c
- WHERE c.colRef = gg.rColumn AND c.rowId = gg.rRow
- limit 1000
-) test
+      def up():
+        # Generate many orders
+        for i in range(count):
+          db.apply(['UpdateRecord', 'Orders', i + 1, {'Price':  100}])
+      
+      db.tran(up)
 
-''').fetchone()[0]
+      # Stop measuring time
+      end = time.time()
 
-print(g)
+      # Print the time
+      print("Time: %fs %ims" % (end - start, (end - start) * 1000))
 
-# Close the connection to the database
-conn.close()
+if __name__ == "__main__":
+  # os.unlink(file) if os.path.exists(file) else None
+  main("speed.db")
+  print_times()

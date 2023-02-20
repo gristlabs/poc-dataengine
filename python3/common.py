@@ -4,7 +4,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
 
 DEBUG = False
-STATS = False
+STATS = True
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')

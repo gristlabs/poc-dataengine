@@ -4,7 +4,7 @@ import imp
 import inspect
 import json
 import textwrap
-from typing import Any, List
+from typing import Any, Dict, List, Set
 from common import DEBUG, Cell, Edge, Node, measure
 from database import Database
 from graph import addEdge
@@ -21,6 +21,7 @@ class Scope:
     self.colRef: int
     self.tableId: str
     self.colId: str
+    self.cache = dict()
 
     self.context = dict()
     context = self.context
@@ -43,14 +44,13 @@ class Scope:
 
   def addSchema(self, schema):
     self.tables = schema
+    context = self.context
+    for tableId in self.tables:
+      context[tableId] = UserTable(tableId, self)
 
   def isResolved(self, edge):
     return edge in self.edges
 
-
-  @measure
-  def resolve(self, cell: Cell):
-    return self.db.resolve(cell)
 
   @measure
   def evaluate(self, node: Node, formula: str):
@@ -69,8 +69,6 @@ class Scope:
 
     context = self.context
     context['rec'] = rec
-    for tableId in self.tables:
-      context[tableId] = UserTable(tableId, self)
 
     if DEBUG:
       print(f'Cell {self.node} Formula: {formula}')
@@ -83,8 +81,7 @@ class Scope:
     # If result is a rec, return its id
     if isinstance(result, (Rec, RecList)):
       result = result.id
-
-    if isinstance(result, (datetime.datetime)):
+    elif isinstance(result, (datetime.datetime)):
       result = datetime.datetime.timestamp(result)
 
     return ['UpdateRecord', self.tableId, node.rowId, {self.colId: result}]
@@ -110,7 +107,6 @@ class UserTable:
   def __init__(self, tableId: str, scope: Scope):
     self.tableId = tableId
     self.scope = scope
-    self.cell = scope.node
 
   @measure
   def lookupRecords(self, **kwargs):
@@ -120,6 +116,7 @@ class UserTable:
 
     db = self.scope.db
     scope = self.scope
+    self.cell = scope.node
 
     # Find the record that matches the lookup
     sql = f"SELECT id FROM `{self.tableId}` WHERE "
@@ -200,6 +197,8 @@ class UserTable:
       return None
 
     db = self.scope.db
+    scope = self.scope
+    self.cell = scope.node
 
     # Find the record that matches the lookup
     sql = f"SELECT id FROM `{self.tableId}` WHERE "
@@ -239,6 +238,9 @@ class UserTable:
 
     
 class Rec:
+
+  __slots__ = ('scope', 'tableId', 'rowId', 'relation', 'id')
+
   def __init__(self, scope: Scope, tableId: str, rowId: int, relation: Any):
     self.scope = scope
     self.tableId = tableId
@@ -246,11 +248,8 @@ class Rec:
     self.relation: Cell | str | None = relation
     self.id = rowId
 
-  def __getattr__(self, name: str) -> Any:
-    return self.get_field(name)
-
   @measure
-  def get_field(self, name: str) -> Any:
+  def __getattr__(self, name: str) -> Any:
     db = self.scope.db
 
     field = Cell(self.tableId, name, self.rowId)
@@ -272,7 +271,7 @@ class Rec:
     addEdge(self.scope.db, edge)
     
     # We have this data, so we can get it from the scope using current row value.
-    value = self.scope.resolve(field)
+    value = db.resolve(field)
 
     # Most of the time we will return just the value, but sometimes we need to create a dynamic
     # type, for example for reference columns

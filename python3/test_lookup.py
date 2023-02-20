@@ -14,7 +14,7 @@ class LookupTests(unittest.TestCase):
         en.apply(["AddTable", "Logs"])
         en.apply(["AddColumn", "Logs", "Email", {"type": "Text"}])
         en.apply(["AddColumn", "Logs", "User", {"type": "Ref:Users", "formula": "Users.lookupOne(Email=$Email)", "isFormula": True}])
-        en.apply(["AddColumn", "Logs", "UserName", {"type": "Text", "formula": "$User.Name", "isFormula": True}])
+        en.apply(["AddColumn", "Logs", "UserName", {"type": "Text", "formula": "$User.Name if $User else None", "isFormula": True}])
 
         en.apply(["AddRecord", "Users", None, {"Email": "test@test.com", "Name": "Bob"}])
         en.apply(["AddRecord", "Logs", None, {"Email": "test@test.com"}])

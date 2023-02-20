@@ -7,7 +7,7 @@ from engine import Engine
 count = 50_000
 
 def main(file):
-  with Database("speed.db", True) as db:
+  with Database() as db:
     with Engine(db) as en:
       en.apply([
         ['AddTable', 'Orders'],

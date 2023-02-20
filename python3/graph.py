@@ -86,12 +86,13 @@ def generate_graphs(db: Database):
   def wrap2(part: str):
     return f'''
       SELECT l.colRef, l.rowId FROM recalc l
-      LEFT JOIN ({part}) as p on l.colRef = p.lColumn AND l.rowId = p.lRow
-      LEFT JOIN recalc r ON r.colRef = p.rColumn AND r.rowId = p.rRow
-      WHERE r.colRef IS NULL
+      JOIN ({part}) as p on l.colRef = p.lColumn AND l.rowId = p.lRow
+      JOIN recalc r ON r.colRef = p.rColumn AND r.rowId = p.rRow
       '''
 
   sql = "\n UNION ALL \n".join(wrap2(p) for p in parts)
+
+  sql = f'''select colRef, rowId from recalc except select colRef, rowId from ({sql}) r'''
 
   # Insert the graph into the database
   db.update(f'DROP VIEW IF EXISTS can_invalidate')

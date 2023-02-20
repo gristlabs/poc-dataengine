@@ -176,12 +176,12 @@ class Engine:
         WHERE T.`group` IS NULL
       ''', (sum_table,))
   
+
   @measure
   def getNextCells(self):
     result = self.db.query('''
       select distinct * from can_invalidate
-      order by rowId, colRef
-      limit 5000
+      limit 50000
     ''')
     return [Node(x[0], x[1]) for x in result.fetchall()]
 
@@ -200,11 +200,18 @@ class Engine:
     assert type(formula) == str, "Formula is not a string: {}".format(formula)
     assert formula
     try:
+      tableId = self.db.tableId(node.colRef)
+      colId = self.db.colId(node.colRef)
+      # print(f'Calculating {tableId}.{colId} in row {node.rowId} with formula "{formula}"')
       result = self.scope.evaluate(node, formula)
+      # print(f'Result: {result}')
       return result
     except UnresolvedCellError as e:
       addEdge(self.db, e.edge)
       return "retry"
+    except Exception as e:
+      print("****************Error: {}".format(e))
+      raise e
 
 
   @measure

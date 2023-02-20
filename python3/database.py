@@ -29,17 +29,19 @@ class Database(SqlDatabase):
     return name(action)
 
 
+  @measure
   def resolve(self, cell: Cell):
-    val = self.query("select `{}` from `{}` where id = {}".format(cell.colId, cell.tableId, cell.rowId)).fetchone()[0]
-    return val
+    return self.query(f"select `{cell.colId}` from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()[0]
 
 
   def prepare(self):
     super().prepare()
     self.update_summaries()
 
+
   def clear_cache(self):
     self.cache = dict()
+
 
   @measure
   def colId(self, colRef: int) -> str:
