@@ -1,5 +1,4 @@
 import time
-from traceback import print_stack
 from common import print_times
 from database import Database
 from engine import Engine

@@ -104,6 +104,8 @@ class Scope:
     return context['f']()
 
 class UserTable:
+  __slots__ = ('scope', 'tableId')
+
   def __init__(self, tableId: str, scope: Scope):
     self.tableId = tableId
     self.scope = scope
@@ -116,7 +118,6 @@ class UserTable:
 
     db = self.scope.db
     scope = self.scope
-    self.cell = scope.node
 
     # Find the record that matches the lookup
     sql = f"SELECT id FROM `{self.tableId}` WHERE "
@@ -197,8 +198,6 @@ class UserTable:
       return None
 
     db = self.scope.db
-    scope = self.scope
-    self.cell = scope.node
 
     # Find the record that matches the lookup
     sql = f"SELECT id FROM `{self.tableId}` WHERE "

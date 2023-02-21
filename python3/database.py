@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from typing import Any, List
+from typing import Any, Dict, List
 from common import DEBUG, Cell, Edge, Summary, decode, measure
 from sqldatabase import SqlDatabase
 
@@ -31,7 +31,57 @@ class Database(SqlDatabase):
 
   @measure
   def resolve(self, cell: Cell):
-    return self.query(f"select `{cell.colId}` from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()[0]
+    if 'data' not in self.cache:
+      self.cache['data'] = {}
+
+    data = self.cache['data']
+
+    if not cell.tableId in data:
+      data[cell.tableId] = {}
+
+    if not cell.rowId in data[cell.tableId]:
+      data[cell.tableId][cell.rowId] = {}
+    
+    if cell.colId in data[cell.tableId][cell.rowId]:
+      return data[cell.tableId][cell.rowId][cell.colId]
+
+    cols = self.columns(cell.tableId)
+    cols_list = ",".join(f'`{x}`' for x in cols.values())
+
+    row = self.query(f"select {cols_list} from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()
+
+    for colId, value in zip(cols.values(), row):
+      data[cell.tableId][cell.rowId][colId] = value
+
+    return data[cell.tableId][cell.rowId][cell.colId]
+
+  def clear_data(self):
+    self.cache['data'] = {}
+
+  def clear_row(self, tableId, rowId):
+    if 'data' not in self.cache:
+      self.cache['data'] = {}
+
+    data = self.cache['data']
+
+    if tableId in data:
+      if rowId in data[tableId]:
+        del data[tableId][rowId]
+
+
+  def update_data(self, cell: Cell, value):
+    if 'data' not in self.cache:
+      self.cache['data'] = {}
+
+    data = self.cache['data']
+
+    if not cell.tableId in data:
+      data[cell.tableId] = {}
+    
+    if not cell.rowId in data[cell.tableId]:
+      data[cell.tableId][cell.rowId] = {}
+
+    data[cell.tableId][cell.rowId][cell.colId] = value
 
 
   def prepare(self):
@@ -41,6 +91,31 @@ class Database(SqlDatabase):
 
   def clear_cache(self):
     self.cache = dict()
+
+
+  def columns(self, tableId) -> Dict[int, str]:
+    value = self.cache.get(('_columns', tableId))
+    if value:
+      return value
+    value = self.query('''
+      SELECT id, colId FROM _grist_Tables_column
+      WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
+    ''', (tableId,))
+    value = {x[0]: x[1] for x in value.fetchall()}
+    self.cache[('_columns', tableId)] = value
+    return value
+
+  
+  def tables(self):
+    value = self.cache.get('_tables')
+    if value:
+      return value
+    value = self.query('''
+      SELECT id, tableId FROM _grist_Tables
+    ''')
+    value = {x[0]: x[1] for x in value.fetchall()}
+    self.cache['_tables'] = value
+    return value
 
 
   @measure
@@ -194,6 +269,9 @@ class Database(SqlDatabase):
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
       changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys()) + ((self.colRef(tableId, 'id'), rowId),)
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
+      # Update cache
+      for colId, val in info.items():
+        self.update_data(Cell(tableId, colId, rowId), val)
       return rowId
     return self.tran(invoke)
 
@@ -210,13 +288,15 @@ class Database(SqlDatabase):
 
     @measure
     def doUpdate():
-      prev = self.query(f"SELECT {cols} FROM `{tableId}` WHERE id = ?", (rowId,)).fetchone()
+      prev = tuple(self.resolve(Cell(tableId, colId, rowId)) for colId in keys)
       if prev == tuple(values):
         return
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])
       changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(keys) if prev[index] != values[index]]
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
+      for colId, val in info.items():
+        self.update_data(Cell(tableId, colId, rowId), val)
     self.tran(doUpdate)
 
 
@@ -226,6 +306,7 @@ class Database(SqlDatabase):
     rowId = action[2]
     def invoke():
       self.update(f"DELETE FROM `{tableId}` WHERE id = ?", (rowId,))
+      self.clear_row(tableId, rowId)
     self.tran(invoke)
 
 

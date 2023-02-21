@@ -128,11 +128,10 @@ class Engine:
 
   @measure
   def removeFromRecalc(self, recalculated: Set[Node]):
-    for node in recalculated:
-      self.db.update('''
-        DELETE FROM recalc
-        WHERE colRef = ? AND rowId = ?
-      ''', node)
+    self.db.updateMany('''
+      DELETE FROM recalc
+      WHERE colRef = ? AND rowId = ?
+    ''', recalculated)
 
 
   @measure
@@ -140,6 +139,7 @@ class Engine:
     self.invalidate_summaries()
     self.invalidate_cells()
     self.clear_changes()
+    self.db.clear_data()
 
   @measure
   def invalidate_cells(self):

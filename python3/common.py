@@ -45,6 +45,7 @@ def rel(*args):
   return args
 
 class Frame:
+  __slots__ = ['total', 'name', 'parent', 'count', 'kids']
   def __init__(self, name: str, parent):
     self.total: float = 0
     self.name = name
@@ -62,12 +63,12 @@ def measure(func):
   name = func.__name__
   def wrapper(*args, **kwargs):
     global current
-    start = time.time()
     my = current.kids.get(name)
     if not my:
       my = Frame(name, current)
       current.kids[name] = my
     current = my    
+    start = time.time()
     try:
       return func(*args, **kwargs)
     finally:
