@@ -1,11 +1,60 @@
 import json
 import sqlite3
-from typing import Any, Dict, List
-from common import DEBUG, Cell, Edge, Summary, decode, measure
+from typing import Any, Dict, List, Tuple
+from common import DEBUG, Cell, Edge, Mem, Summary, decode, esc, measure
 from sqldatabase import SqlDatabase
 
-class Database(SqlDatabase):
 
+class RowCache:
+
+  __slots__ = ['db', 'table_row']
+
+  def __init__(self, db):
+    self.db: Database = db
+    self.table_row = Mem(2)
+  
+
+  def resolve(self, cell: Cell):
+    return self.prev(cell.tableId, cell.rowId, [cell.colId])[0]
+  
+
+  def add(self, tableId, rowId, data: Dict[str, Any]):
+    row = {"id": rowId}
+    cols = self.db.columns(tableId)
+    for colId in cols.values():
+      if colId not in data:
+        row[colId] = None
+    row.update(data)
+    self.table_row[tableId][rowId] = row
+
+
+  def read(self, tableId, rowId):
+    if not rowId in self.table_row[tableId]:
+      self.refresh(tableId, rowId)
+
+  @measure
+  def refresh(self, tableId, rowId):
+    cols = self.db.columns(tableId)
+    colNames = list(cols.values())
+    data = self.db.query(f"SELECT {','.join(esc(x) for x in colNames)} FROM `{tableId}` WHERE rowId = ?", (rowId,)).fetchone()
+    self.add(tableId, rowId, dict(zip(colNames, data)))
+
+  def prev(self, tableId, rowId, keys) -> Tuple:
+    self.read(tableId, rowId)
+    return tuple(self.table_row[tableId][rowId][x] for x in keys)
+
+  def delete(self, tableId, rowId):
+    self.table_row[tableId].remove(rowId)
+
+  def update(self, tableId: str, rowId: int, info: Dict[str, Any]):
+    for key, value in info.items():
+      self.table_row[tableId][rowId][key] = value
+
+
+class Database(SqlDatabase):
+  def __init__(self, filename = ':memory:', overwrite = False):
+    super().__init__(filename, overwrite)
+    self.row = RowCache(self)
 
   def ignore(self, sql, args=None):
     try:
@@ -13,7 +62,6 @@ class Database(SqlDatabase):
     except BaseException as error:
       if DEBUG:
         print("Ignoring error: " + str(error))
-      
 
   def changes(self):
     result = self.query("SELECT tableId, colId, rowId FROM `changes`")
@@ -29,61 +77,6 @@ class Database(SqlDatabase):
     return name(action)
 
 
-  @measure
-  def resolve(self, cell: Cell):
-    if 'data' not in self.cache:
-      self.cache['data'] = {}
-
-    data = self.cache['data']
-
-    if not cell.tableId in data:
-      data[cell.tableId] = {}
-
-    if not cell.rowId in data[cell.tableId]:
-      data[cell.tableId][cell.rowId] = {}
-    
-    if cell.colId in data[cell.tableId][cell.rowId]:
-      return data[cell.tableId][cell.rowId][cell.colId]
-
-    cols = self.columns(cell.tableId)
-    cols_list = ",".join(f'`{x}`' for x in cols.values())
-
-    row = self.query(f"select {cols_list} from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()
-
-    for colId, value in zip(cols.values(), row):
-      data[cell.tableId][cell.rowId][colId] = value
-
-    return data[cell.tableId][cell.rowId][cell.colId]
-
-  def clear_data(self):
-    self.cache['data'] = {}
-
-  def clear_row(self, tableId, rowId):
-    if 'data' not in self.cache:
-      self.cache['data'] = {}
-
-    data = self.cache['data']
-
-    if tableId in data:
-      if rowId in data[tableId]:
-        del data[tableId][rowId]
-
-
-  def update_data(self, cell: Cell, value):
-    if 'data' not in self.cache:
-      self.cache['data'] = {}
-
-    data = self.cache['data']
-
-    if not cell.tableId in data:
-      data[cell.tableId] = {}
-    
-    if not cell.rowId in data[cell.tableId]:
-      data[cell.tableId][cell.rowId] = {}
-
-    data[cell.tableId][cell.rowId][cell.colId] = value
-
-
   def prepare(self):
     super().prepare()
     self.update_summaries()
@@ -91,8 +84,15 @@ class Database(SqlDatabase):
 
   def clear_cache(self):
     self.cache = dict()
+    self.row = RowCache(self)
 
 
+  @measure
+  def resolve(self, cell: Cell):
+    return self.query(f"select `{cell.colId}` from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()[0]
+
+
+  @measure
   def columns(self, tableId) -> Dict[int, str]:
     value = self.cache.get(('_columns', tableId))
     if value:
@@ -253,6 +253,10 @@ class Database(SqlDatabase):
       )
       ''', [(tableId, colId, type, formula, isFormula, summarySourceCol)])
 
+      # Create index on this column
+      if colId != 'id' and type.startswith('Ref:'):
+        self.update(f"CREATE INDEX `{tableId}_{colId}` ON `{tableId}` (`{colId}`)")
+
       self.clear_cache()
 
     self.tran(invoke)
@@ -269,25 +273,24 @@ class Database(SqlDatabase):
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
       changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys()) + ((self.colRef(tableId, 'id'), rowId),)
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
-      # Update cache
-      for colId, val in info.items():
-        self.update_data(Cell(tableId, colId, rowId), val)
+      # self.row.add(tableId, rowId, info)
       return rowId
     return self.tran(invoke)
 
 
-  @measure
+
+
   def UpdateRecord(self, action):
     tableId = action[1]
     rowId = action[2]
     info = action[3]
     keys = info.keys()
-    cols = ', '.join(f'`{col}`' for col in keys)
     cols_up = ', '.join(f'`{col}` = ?' for col in keys)
     values = list(convert(val) for val in info.values())
 
     @measure
-    def doUpdate():
+    def doUpdateRecord():
+      # prev = self.row.prev(tableId, rowId, keys)
       prev = tuple(self.resolve(Cell(tableId, colId, rowId)) for colId in keys)
       if prev == tuple(values):
         return
@@ -295,9 +298,8 @@ class Database(SqlDatabase):
       changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(keys) if prev[index] != values[index]]
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
-      for colId, val in info.items():
-        self.update_data(Cell(tableId, colId, rowId), val)
-    self.tran(doUpdate)
+      # self.row.update(tableId, rowId, info)
+    self.tran(doUpdateRecord)
 
 
   @measure
@@ -306,7 +308,7 @@ class Database(SqlDatabase):
     rowId = action[2]
     def invoke():
       self.update(f"DELETE FROM `{tableId}` WHERE id = ?", (rowId,))
-      self.clear_row(tableId, rowId)
+      # self.row.delete(tableId, rowId)
     self.tran(invoke)
 
 
@@ -393,14 +395,18 @@ def migrate(file):
     # Read each column and encode all list to JSON arrays
     tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
     for id, tableId in tables:
+
+      # Add id column
       cursor.execute(f'''
         INSERT INTO _grist_Tables_column (parentId, colId, type, isFormula, formula)
         VALUES (?, 'id', 'Int', False, '')
       ''', (id,))
 
-      columns = cursor.execute("SELECT colId FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
-      for column in columns:
-        colId = column[0]
+      columns = cursor.execute("SELECT colId, type FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
+      for colId, colType in columns:
+        if colType.startswith('Ref:'):
+          # Add index on this column
+          cursor.execute(f"CREATE INDEX IF NOT EXISTS `{tableId}_{colId}` ON `{tableId}` (`{colId}`)")
         for rowId, val in cursor.execute(f"SELECT id, `{colId}` FROM `{tableId}`").fetchall():
           if type(val) == bytes:
             decoded = decode(val)

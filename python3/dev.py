@@ -1,49 +1,48 @@
+import math
+import os
+import random
 import time
-from traceback import print_stack
 from common import print_times
-from database import Database
+from database import Database, migrate
+import sys
+import shutil
+
 from engine import Engine
 
-count = 150_000
-
 def main(file):
-  with Database("speed.db", True) as db:
+  # Work on a copy of this file
+  file = os.path.abspath(file)
+
+  MAKE_COPY = False
+
+  if MAKE_COPY:
+    copy = file + ".test.grist"
+    os.unlink(copy) if os.path.exists(copy) else None
+    os.unlink(copy + '-journal') if os.path.exists(copy + '-journal') else None
+    shutil.copy(file, file + ".test.grist")
+    file = file + ".test.grist"
+
+  # migrate(file)
+
+  with Database(file) as db:
+    radius = random.randint(1, 1000)
+    print(f'Radius: {radius}')
+    prev = db.query("select count(*),  PlanetRadiusMiles from SalesRecords group by PlanetRadiusMiles").fetchall()
     with Engine(db) as en:
-      en.apply([
-        ['AddTable', 'Orders'],
-        ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
-        ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
-        ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
-      ])
+      en.apply(["UpdateRecord", "Planets", 1, {"RadiusMiles": radius}])
+    
+    after = db.query("select count(*),  PlanetRadiusMiles from SalesRecords group by PlanetRadiusMiles").fetchall()
 
-      en.apply(['AddRecord', 'Orders', None, {'Price': 3}])
+    print(prev)
+    print(after)
 
-      def add():
-        # Generate many orders
-        for i in range(count):
-          db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
-      
-      db.tran(add)
-
-      print(f'Added {count} records')
-      
-      # Start measuring time
-      start = time.time()
-
-      def up():
-        # Generate many orders
-        for i in range(count):
-          db.apply(['UpdateRecord', 'Orders', i + 1, {'Price':  100}])
-      
-      db.tran(up)
-
-      # Stop measuring time
-      end = time.time()
-
-      # Print the time
-      print("Time: %fs %ims" % (end - start, (end - start) * 1000))
 
 if __name__ == "__main__":
-  # os.unlink(file) if os.path.exists(file) else None
-  main("speed.db")
+  file = sys.argv[1] if len(sys.argv) >= 2 else "./s50.grist"
+  # file = sys.argv[1] if len(sys.argv) >= 2 else "./s25000.grist"
+  # file = sys.argv[1] if len(sys.argv) >= 2 else "./retry.grist"
+  # file = sys.argv[1] if len(sys.argv) >= 2 else "./crm.db"
+  # file = sys.argv[1] if len(sys.argv) >= 2 else "./invest.db"
+  file = os.path.abspath(file)
+  main(file)
   print_times()

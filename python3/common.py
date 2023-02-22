@@ -18,6 +18,9 @@ class Edge(NamedTuple):
 Summary = namedtuple('Summary', 'tableId sourceId columns')
 
 
+def esc(name: str):
+  return f'`{name}`'
+
 # Actions
 
 import marshal
@@ -83,10 +86,36 @@ def print_times(frames: List[Frame]|None = None, indent: int = 0):
   frames = list(current.kids.values()) if frames is None else frames
   for frame in sorted(frames, key=lambda x: x.total, reverse=True):
     total = frame.total
-    if total > 0.1:
+    if total > 0.05:
       count = frame.count
       name = frame.name
       avg = total / count
       tabs = " " * (indent)
       print(tabs + f'{name}: {count} calls, {total:.3f} total, {avg:.3f} avg')
     print_times(list(frame.kids.values()), indent + 1)
+
+
+class Mem:
+  __slots__ = ['cache', 'size']
+
+  def __init__(self, size: int = 1):
+    self.cache = dict()
+    self.size = size
+  
+  def __getitem__(self, name: Any) -> Any:
+    if self.size > 1 and not name in self.cache:
+      mem = Mem(self.size - 1)
+      self.cache[name] = mem
+      return mem
+    return self.cache.get(name, None)
+
+  def __contains__(self, name: Any) -> bool:
+    return name in self.cache
+
+  def __setitem__(self, name: Any, value: Any):
+    assert self.size == 1
+    self.cache[name] = value
+
+  def remove(self, name: Any):
+    if name in self.cache:
+      del self.cache[name]

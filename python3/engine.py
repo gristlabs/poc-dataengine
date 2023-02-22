@@ -4,7 +4,7 @@ from typing import List, Set
 from builder import replace_dollar_attrs
 
 from common import Cell, Edge, Node, measure
-from database import Database
+from database import Database, RowCache
 from graph import addEdge, get_trigger_relative_edges
 from scope import Scope, UnresolvedCellError
 
@@ -139,7 +139,7 @@ class Engine:
     self.invalidate_summaries()
     self.invalidate_cells()
     self.clear_changes()
-    self.db.clear_data()
+    self.db.row = RowCache(self.db)
 
   @measure
   def invalidate_cells(self):

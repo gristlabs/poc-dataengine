@@ -79,7 +79,7 @@ class Scope:
     result = self.run_formula(code_obj)
 
     # If result is a rec, return its id
-    if isinstance(result, (Rec, RecList)):
+    if isinstance(result, (Rec, RecList, EmptyRec)):
       result = result.id
     elif isinstance(result, (datetime.datetime)):
       result = datetime.datetime.timestamp(result)
@@ -203,39 +203,68 @@ class UserTable:
     sql = f"SELECT id FROM `{self.tableId}` WHERE "
     sql += " AND ".join([f"`{k}` = ?" for k in kwargs])
 
+    # Ensure we have this index in the database
+    db.query(f'''
+      CREATE INDEX IF NOT EXISTS
+        `{self.tableId}_lookup_{'_'.join(kwargs.keys())}`
+        ON
+        `{self.tableId}` ({','.join(f'"{x}"' for x in kwargs.keys())})''')
+
     # Get the rowId of the record that matches the lookup
     record = self.scope.db.query(sql, tuple(kwargs.values())).fetchone()
-    rowId = record[0]
+    rowId = record[0] if record else 0
+
+    if rowId != 0:
+      for k, v in kwargs.items():
+        # Now inform that we had a dependency on that record and that filters
+        # And test if those were resolved before, unfortunately those are cell level direct dependencies
+        byValue = Edge(
+          self.scope.colRef, self.scope.node.rowId,
+          db.colRef(self.tableId, k), rowId
+        )
+        
+        # Lookups are different, they are allowed to be recalculated 2 times as they don't report
+        # a dependency upfront.
+        addEdge(self.scope.db, byValue)
 
     for k, v in kwargs.items():
-      # Now inform that we had a dependency on that record and that filters
-      # And test if those were resolved before, unfortunately those are cell level direct dependencies
-      byValue = Edge(
-        self.scope.colRef, self.scope.node.rowId,
-        db.colRef(self.tableId, k), rowId
-      )
-      
-      # Lookups are different, they are allowed to be recalculated 2 times as they don't report
-      # a dependency upfront.
-      addEdge(self.scope.db, byValue)
-
       byFilter = Edge(
         self.scope.colRef, self.scope.node.rowId,
         db.colRef(self.tableId, k), (db.colRef(self.tableId, 'id'), db.colRef(self.tableId, k), v)
       )
       addEdge(self.scope.db, byFilter)
 
-    # Now inform that we had a dependency on that record (for removals)
-    byId = Edge(
-      self.scope.colRef, self.scope.node.rowId,
-      db.colRef(self.tableId, 'id'), rowId
-    )
-    addEdge(self.scope.db, byId)
+    if rowId:
+      # Now inform that we had a dependency on that record (for removals)
+      byId = Edge(
+        self.scope.colRef, self.scope.node.rowId,
+        db.colRef(self.tableId, 'id'), rowId
+      )
+      addEdge(self.scope.db, byId)
+
+    if not rowId:
+      return EmptyRec(self.scope, self.tableId)
 
     # Now create a new record
     return Rec(self.scope, self.tableId, rowId, rowId)
 
+
+class EmptyRec:
+  __slots__ = ('scope', 'tableId', 'rowId', 'relation', 'id')
+
+  def __init__(self, scope: Scope, tableId: str):
+    self.scope = scope
+    self.tableId = tableId
+    self.rowId = 0
+    self.id = 0
+
+  def __getattr__(self, name: str) -> Any:
+    colType = self.scope.tables[self.tableId][name]['type'] if name != "id" else "Int"
+    if colType.startswith('Ref'):
+      return EmptyRec(self.scope, colType[4:])
+    return None
     
+
 class Rec:
 
   __slots__ = ('scope', 'tableId', 'rowId', 'relation', 'id')
@@ -288,7 +317,7 @@ class Rec:
       refTable = colType[4:]
       # If the record id is 0, return None (NOTE: this is not the same as in grist)
       if value == 0:
-        return None
+        return EmptyRec(self.scope, refTable)
       # This new record is connected with the refTable and has id that is stored in the 'name' column.
       # We will also pass the relative path (relative expression) to our selves.
       return Rec(self.scope, refTable, value, fieldNode)
@@ -301,10 +330,14 @@ class Rec:
     return value
 
 class UnresolvedCellError(Exception):
+  __slots__ = ('edge')
+
   def __init__(self, edge: Edge):
     self.edge = edge
 
 class RecList:
+  __slots__ = ('scope', 'tableId', 'rowId', 'relation', '_value', 'n')
+
   def __init__(self, scope: Scope, tableId: str, rowId: str|List[int], relation: Any):
     self.scope = scope
     self.tableId = tableId
@@ -350,6 +383,8 @@ class RecList:
 cache = dict()
 
 class SummaryTable:
+  __slots__ = tuple()
+
   @staticmethod
   def getSummarySourceGroup(rec: Any):
     return rec.group

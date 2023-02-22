@@ -3,6 +3,8 @@ import os
 from typing import Any
 from common import DEBUG, measure
 
+
+
 class SqlDatabase:
   def __init__(self, filename = ':memory:', overwrite = False):
     self.filename = filename
@@ -15,8 +17,6 @@ class SqlDatabase:
       os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
     
     self.cache = dict() # schema cache, cleared after every schema action
-    self.data = dict() # data cache, updated regularly, holds up to 10k rows
-
 
   @measure
   def update(self, sql, arg: Any=None):
@@ -95,7 +95,17 @@ class SqlDatabase:
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
         (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
-    self._sql.execute('CREATE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
+    self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
+
+
+
+    # Schema for graph
+    self._sql.execute('''
+    CREATE UNIQUE INDEX IF NOT EXISTS "changes_auto" ON "changes" (
+      "colRef",
+      "rowId"
+    )
+    ''')
 
     # Schema for graph
     self._sql.execute('''
@@ -125,8 +135,14 @@ class SqlDatabase:
     ''')
 
     self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_type ON graph (
+        type
+      )
+    ''')
+
+    self._sql.execute('''
       CREATE INDEX IF NOT EXISTS graph_filter ON graph (
-        type, filter is not null
+        type, filter != ''
       )
     ''')
 

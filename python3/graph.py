@@ -59,48 +59,57 @@ def generate_graphs(db: Database):
 
   multi = set(id for (id,) in list)
 
-  # Generate a graph for each column dependency
-  parts = [generate_edge(db, edge, multi) for edge in edges if edge.type == 't']
-  # Now add direct and filter edges.
-  parts += generate_direct_edges()
-  parts += generate_filter_edges(db, multi)
+  def generic():
+    # Generate a graph for each column dependency
+    parts = [generate_edge(db, edge, multi) for edge in edges if edge.type == 't']
+    # Now add direct and filter edges.
+    parts += generate_direct_edges()
+    parts += generate_filter_edges(db)
 
-  # Create a graph for each table
-  sql = "\n UNION ALL \n".join(parts)
+    # Create a graph for each table
+    sql = "\n UNION ALL \n".join(parts)
 
-  # Insert the graph into the database
-  db.update(f'DROP VIEW IF EXISTS generic_graph')
-  db.update(f'CREATE VIEW generic_graph AS {sql}')
+    # Insert the graph into the database
+    db.update(f'DROP VIEW IF EXISTS generic_graph')
+    db.update(f'CREATE VIEW generic_graph AS {sql}')
 
-  def wrap(part: str):
-    return f'SELECT p.lColumn as colRef, p.lRow as rowId FROM ({part}) as p JOIN changes c ON c.colRef = p.rColumn AND c.rowId = p.rRow'
+  def to_invalidate():
+    # Generate a graph for each column dependency
+    parts = [generate_edge(db, edge, multi, True) for edge in edges if edge.type == 't']
+    # Now add direct and filter edges.
+    parts += generate_direct_edges(True)
+    parts += generate_filter_edges(db, True)
 
-  sql = "\n UNION ALL \n".join(wrap(p) for p in parts)
+    # Create a graph for each table
+    sql = "\n UNION ALL \n".join(parts)
 
-  # Insert the graph into the database
-  db.update(f'DROP VIEW IF EXISTS to_invalidate')
-  db.update(f'CREATE VIEW to_invalidate AS {sql}')
+    # Insert the graph into the database
+    db.update(f'DROP VIEW IF EXISTS to_invalidate')
+    db.update(f'CREATE VIEW to_invalidate AS SELECT lColumn as colRef, lRow as rowId FROM ({sql}) p')
   
-  db.query('SELECT * FROM to_invalidate LIMIT 1').fetchone()
+    db.query('SELECT * FROM to_invalidate LIMIT 1').fetchone()
 
-  def wrap2(part: str):
-    return f'''
-      SELECT l.colRef, l.rowId FROM recalc l
-      JOIN ({part}) as p on l.colRef = p.lColumn AND l.rowId = p.lRow
-      JOIN recalc r ON r.colRef = p.rColumn AND r.rowId = p.rRow
-      '''
+  def can_invalidate():
+    # Generate a graph for each column dependency
+    parts = [generate_recalc_edge(db, edge, multi) for edge in edges if edge.type == 't']
+    # Now add direct and filter edges.
+    parts += generate_direct_recalc()
+    parts += generate_direct_recalc_filter(db)
 
-  sql = "\n UNION ALL \n".join(wrap2(p) for p in parts)
+    sql = "\n UNION ALL \n".join(parts)
 
-  sql = f'''select colRef, rowId from recalc except select colRef, rowId from ({sql}) r'''
+    sql = f'''select colRef, rowId from recalc except select colRef, rowId from ({sql}) r'''
 
-  # Insert the graph into the database
-  db.update(f'DROP VIEW IF EXISTS can_invalidate')
-  db.update(f'CREATE VIEW can_invalidate AS {sql}')
+    # Insert the graph into the database
+    db.update(f'DROP VIEW IF EXISTS can_invalidate')
+    db.update(f'CREATE VIEW can_invalidate AS {sql}')
 
-  # Make sure that it works.
-  db.query('SELECT * FROM can_invalidate LIMIT 1').fetchone()
+    # Make sure that it works.
+    db.query('SELECT * FROM can_invalidate LIMIT 1').fetchone()
 
+  generic()
+  to_invalidate()
+  can_invalidate()
 
 @measure
 def parse_db_expression(rel):
@@ -164,9 +173,22 @@ def read_edges(db:Database, list):
 
 
 @measure
-def generate_edge(db: Database, edge: Edge, multi: Set[int]):
+def generate_edge(db: Database, edge: Edge, multi: Set[int], change=False):
   join = relation_join(db, edge.rRow, multi, edge)
   where = relation_filter(db, edge.rRow, multi, edge, 2, 'id')
+
+  if change:
+    return f'''
+      SELECT
+        {edge.lColumn} AS lColumn,
+        Tn.id AS lRow,
+        {edge.rColumn} AS rColumn,
+        T1.id AS rRow
+      FROM changes AS c
+      JOIN {db.tableId(edge.rColumn)} AS T1 ON c.rowId = T1.id 
+      {join}
+      WHERE c.colRef = {edge.rColumn} AND {where}
+    '''
 
   sql = f'''
     SELECT
@@ -181,13 +203,13 @@ def generate_edge(db: Database, edge: Edge, multi: Set[int]):
 
   return sql
 
-@measure
 def relation_join(db: Database, rel, multi: Set[int], root: Edge, depth=2):
   if rel == 'n':
-    return f'JOIN {db.tableId(root.rColumn)} as Tn'
+    return f'JOIN {db.tableId(root.lColumn)} as Tn'
   else:
     if len(rel) == 2:
       rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
+
     tableId = db.tableId(rel[0])
     resultCol = db.colId(rel[0])
     filterCol = db.colId(rel[1])
@@ -209,7 +231,6 @@ def relation_join(db: Database, rel, multi: Set[int], root: Edge, depth=2):
       {relation_join(db, rel[2], multi, root, depth+1)}
     '''
 
-@measure
 def relation_filter(db: Database, rel, multi: Set[int], root: Edge, depth=2, col: str = 'id'):
   if rel == 'n':
     return f'T{depth - 1}.`{col}` = Tn.id'
@@ -224,8 +245,29 @@ def relation_filter(db: Database, rel, multi: Set[int], root: Edge, depth=2, col
       {relation_filter(db, rel[2], multi, root, depth+1, filterCol)}
     '''
 
+def generate_direct_recalc():
+  sql = f'''
+    SELECT
+      rl.colRef, rl.rowId
+    FROM recalc rr
+    JOIN graph as g on rr.colRef = g.rColumn and rr.rowId = g.rRow and g.type = 't'
+    JOIN recalc rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
+  '''
+  return [sql]
 
-def generate_direct_edges():
+def generate_direct_edges(change = False):
+  if change:
+    return [f'''
+      SELECT
+        g.lColumn AS lColumn,
+        g.lRow AS lRow,
+        g.rColumn AS rColumn,
+        g.rRow AS rRow
+      FROM changes AS c
+      JOIN graph AS g ON g.rRow = c.rowId AND c.colRef = g.rColumn
+      WHERE g.type = 't' AND typeof(g.lRow) = 'integer' AND typeof(g.rRow) = 'integer'
+    ''']
+
   sql = f'''
     SELECT
       g.lColumn as lColumn,
@@ -239,24 +281,58 @@ def generate_direct_edges():
 
 
 @measure
-def generate_filter_edges(db: Database, multi: Set[int] = set()):
-  filters = db.query("select distinct lColumn, rColumn from graph where filter != '' and type = 't'").fetchall()
+def generate_filter_edges(db: Database, change = False):
+  nodes = db.query("select distinct lColumn, rColumn from graph where filter != '' and type = 't'").fetchall()
   parts: List[str] = []
-  for filter in filters:
-    parts.append(f'''
-      SELECT
-        {(filter[0])} as lColumn,
-        T1.id as lRow,
-        {filter[1]} as rColumn,
-        T2.id as rRow
-      FROM {db.tableId(filter[0])} as T1, {db.tableId(filter[1])} as T2
-      JOIN graph g on T1.id = g.lRow
-       and g.lColumn = '{filter[0]}'
-       and g.rColumn = '{filter[1]}'
-      WHERE T2.{db.colId(filter[1])} = g.filter
-    ''')
+  for node in nodes:
+    if change:
+      parts.append(f'''
+        SELECT
+          {(node[0])} as lColumn,
+          T1.id as lRow,
+          {node[1]} as rColumn,
+          T2.id as rRow
+        FROM changes as c
+        JOIN {db.tableId(node[1])} as T2 on c.rowId = T2.id and c.colRef = {node[1]}
+        JOIN graph g
+           on g.lColumn = {node[0]}
+          and g.rColumn = {node[1]}
+          and g.type = 't'
+        JOIN {db.tableId(node[0])} as T1 on T1.id = g.lRow
+        WHERE
+          T2.{db.colId(node[1])} = g.filter
+      ''')
+    else:
+      parts.append(f'''
+        SELECT
+          {(node[0])} as lColumn,
+          T1.id as lRow,
+          {node[1]} as rColumn,
+          T2.id as rRow
+        FROM {db.tableId(node[0])} as T1, {db.tableId(node[1])} as T2
+        JOIN graph g on T1.id = g.lRow
+          and g.lColumn = {node[0]}
+          and g.rColumn = {node[1]}
+        WHERE T2.{db.colId(node[1])} = g.filter
+      ''')
   return parts
 
+
+@measure
+def generate_direct_recalc_filter(db: Database):
+  nodes = db.query("select distinct lColumn, rColumn from graph where filter != '' and type = 't'").fetchall()
+  parts: List[str] = []
+  for node in nodes:
+    parts.append(f'''
+      SELECT
+        rl.colRef, rl.rowId
+      FROM recalc as rr
+      JOIN graph g on g.rColumn = rr.colRef and g.type = 't' and g.rRow = 0
+      JOIN recalc as rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
+      JOIN {db.tableId(node[0])} as T1 on T1.id = rr.rowId
+      JOIN {db.tableId(node[1])} as T2 on T2.{db.colId(node[1])} = g.filter
+    ''')
+  return parts
 
 
 @measure
@@ -297,10 +373,30 @@ def addEdge(db: Database, e: Edge):
     db.cache.pop("get_trigger_relative_edges", None)
 
   # We don't need to generate a graph for direct edges, it is already there
-  if type(lRow) == int and type(rRow) == int:
+  if type(lRow) == int:
     return
 
   # TODO: detect if we need to generate a graph for filter edges
   
   print(f'Generating graph for {e}')
   generate_graphs(db)
+
+
+
+@measure
+def generate_recalc_edge(db: Database, edge: Edge, multi: Set[int]):
+  join = relation_join(db, edge.rRow, multi, edge)
+  where = relation_filter(db, edge.rRow, multi, edge, 2, 'id')
+
+  sql = f'''
+    SELECT
+      rl.colRef, rl.rowId
+    FROM recalc rr
+    JOIN {db.tableId(edge.rColumn)} as T1 on rr.rowId = T1.id and rr.colRef = {edge.rColumn}
+    {join}
+    JOIN recalc rl ON Tn.id = rl.rowId AND rl.colRef = {edge.lColumn}
+    WHERE
+      {where}
+  '''
+
+  return sql
