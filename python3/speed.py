@@ -6,7 +6,7 @@ from engine import Engine
 count = 100_000
 
 def main(file):
-  with Database() as db:
+  with Database(file, True) as db:
     with Engine(db) as en:
       en.apply([
         ['AddTable', 'Orders'],
@@ -20,7 +20,8 @@ def main(file):
       def add():
         # Generate many orders
         for i in range(count):
-          db.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+          # Applying action directly doesn't trigger recalculation
+          en.AddRecord(['AddRecord', 'Orders', None, {'Price': i % 100}])
       
       db.tran(add)
 

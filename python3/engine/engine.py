@@ -72,7 +72,6 @@ class Engine:
     method = getattr(self, cleanup_name) if hasattr(self, cleanup_name) else None
     if method:
       method(action)
-
     return result
 
 
@@ -154,28 +153,24 @@ class Engine:
   def clear_changes(self):
     self.db.clear()
 
+
   @measure
   def invalidate_summaries(self):
     # Insert records to summary tables that are not there yet
     for summary in self.db.summaries():
       columns: List[str] = summary.columns
-      sum_table = summary.tableId
-      source = summary.sourceId
-      cols = ", ".join(f'`{c}`' for c in columns)
-      self.db.update(f'''
-        INSERT OR IGNORE INTO {sum_table} ({cols})
-        SELECT {cols} FROM {source}
+      summary_tableId = summary.tableId
+      tableId = summary.sourceId
+      cols = ", ".join(f'T.`{c}`' for c in columns)
+      cols_join = ", ".join(f'T.`{c}` = S.`{c}`' for c in columns)
+      rows = self.db.query(f'''
+        SELECT {cols} FROM `{tableId}` T
+        LEFT JOIN `{summary_tableId}` S ON {cols_join}
+        WHERE S.id IS NULL
         GROUP BY {cols}
       ''')
-      # Recalculate new rows
-      self.db.update(f'''
-        INSERT OR IGNORE INTO recalc (colRef, rowId)
-        SELECT
-          (SELECT id FROM _grist_Tables_column WHERE parentId = (SELECT id from _grist_Tables WHERE tableId = ?) AND colId = 'group'),
-          T.id as rowId
-        FROM `{sum_table}` T
-        WHERE T.`group` IS NULL
-      ''', (sum_table,))
+      for row in rows:
+        self.AddRecord(['AddRecord', summary_tableId, None, dict(zip(columns, row))])
   
 
   @measure
@@ -210,9 +205,8 @@ class Engine:
   def AddTable(self, action):
     self.db.apply(action)
     db = self.db
-    self.readSchema()
-        # If we added any formula columns, make it depend on id column.
     tableId = action[1]
+    self.readSchema()
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
         add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
@@ -221,13 +215,16 @@ class Engine:
   def AddRecord(self, action):
     rowId = self.db.apply(action)
     tableId = action[1]
-    # Add to recalc every formula column in this row
-    self.db.update(f'''
-      INSERT OR IGNORE INTO recalc (colRef, rowId)
-      SELECT c.id, ?
-      FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
-      AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
-    ''', (rowId, tableId))
+    @measure
+    def recalculate_formulas_in_new_row():
+      # Add to recalc every formula column in this row
+      self.db.update(f'''
+        INSERT OR IGNORE INTO recalc (colRef, rowId)
+        SELECT c.id, ?
+        FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
+        AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
+      ''', (rowId, tableId))
+    recalculate_formulas_in_new_row()
     return rowId
 
 
@@ -239,7 +236,6 @@ class Engine:
 
   @measure
   def AddColumn(self, action: list):
-    db = self.db
     tableId = action[1]
     colId = action[2]
     colInfo = action[3]

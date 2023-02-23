@@ -159,6 +159,10 @@ class Database(SqlDatabase):
 
   @measure
   def summaries(self):
+
+    if self.cache.get('_summaries'):
+      return self.cache['_summaries']
+
     tables = self.query('''
       SELECT t.tableId, s.tableId
       FROM _grist_Tables t
@@ -174,6 +178,8 @@ class Database(SqlDatabase):
       ''', (tableId,)).fetchall()
       result.append(Summary(tableId, sourceId, [x[0] for x in cols]))
 
+
+    self.cache['_summaries'] = result
     return result
 
 
@@ -242,11 +248,10 @@ class Database(SqlDatabase):
     keys = info.keys()
     cols_up = ', '.join(f'`{col}` = ?' for col in keys)
     values = list(convert(val) for val in info.values())
-
+    cols = ', '.join(f'`{col}`' for col in info.keys())
     @measure
     def doUpdateRecord():
-      # prev = self.row.prev(tableId, rowId, keys)
-      prev = tuple(self.resolve(Cell(tableId, colId, rowId)) for colId in keys)
+      prev = self.query(f"SELECT {cols} FROM `{tableId}` WHERE id = ?", (rowId,)).fetchone()
       if prev == tuple(values):
         return
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])

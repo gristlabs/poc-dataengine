@@ -3,7 +3,7 @@ from ctypes import Union
 import time
 from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
 
-DEBUG = True
+DEBUG = False
 STATS = not DEBUG
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
