@@ -1,18 +1,20 @@
 import json
 import os
 from typing import List, Set
-from builder import replace_dollar_attrs
 
 from common import Cell, Edge, Node, measure
-from database import Database, RowCache
-from graph import addEdge, get_trigger_relative_edges
-from scope import Scope, UnresolvedCellError
+from database import Database
+from graph import add_edge, generate_views
+from common import replace_dollar_attrs
+from .scope import Scope, UnresolvedCellError
 
 class Engine:
   def __init__(self, db):
     self.db: Database = db
     self.readSchema()
     self.scope = Scope()
+    generate_views(db)
+
 
   def readSchema(self):
     self.tables = {}
@@ -139,14 +141,13 @@ class Engine:
     self.invalidate_summaries()
     self.invalidate_cells()
     self.clear_changes()
-    self.db.row = RowCache(self.db)
 
   @measure
   def invalidate_cells(self):
     self.db.update('''
       INSERT OR IGNORE INTO recalc (colRef, rowId)
       SELECT distinct colRef, rowId
-      FROM to_invalidate
+      FROM invalidated
     ''')
 
   @measure
@@ -180,7 +181,7 @@ class Engine:
   @measure
   def getNextCells(self):
     result = self.db.query('''
-      select distinct * from can_invalidate
+      select distinct colRef, rowId from queue
       limit 50000
     ''')
     return [Node(x[0], x[1]) for x in result.fetchall()]
@@ -191,7 +192,6 @@ class Engine:
     self.scope = Scope()
     self.scope.db = self.db
     self.scope.addSchema(self.tables)
-    self.scope.addEdges(get_trigger_relative_edges(self.db))
 
 
   @measure
@@ -202,11 +202,8 @@ class Engine:
     try:
       return self.scope.evaluate(node, formula)
     except UnresolvedCellError as e:
-      addEdge(self.db, e.edge)
+      add_edge(self.db, e.edge)
       return "retry"
-    except Exception as e:
-      print("****************Error: {}".format(e))
-      raise e
 
 
   @measure
@@ -218,7 +215,7 @@ class Engine:
     tableId = action[1]
     for colId, colInfo in self.tables[tableId].items():
       if colId != "_id" and colInfo.get("isFormula", False):
-        addEdge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
+        add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
 
 
   @measure
@@ -237,7 +234,7 @@ class Engine:
     self.readSchema()
     # If this is a formula column make it depend on id column.
     if colInfo.get("isFormula", False):
-      addEdge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
+      add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
       # Recalc a whole column
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (colRef, rowId)

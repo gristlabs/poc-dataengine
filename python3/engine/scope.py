@@ -5,15 +5,13 @@ import inspect
 import json
 import textwrap
 from typing import Any, Dict, List, Set
-from common import DEBUG, Cell, Edge, Node, measure
+from common import DEBUG, Cell, Edge, Node, measure, make_formula_body
 from database import Database
-from graph import addEdge
-import functions
-from make import make_formula_body
+from graph import add_edge, has_edge
+from engine import functions
 
 class Scope:
   def __init__(self):
-    self.edges = dict()
     self.data = dict()
     self.tables = dict()
     self.node: Node
@@ -29,13 +27,6 @@ class Scope:
     for name, obj in inspect.getmembers(functions):
       if inspect.isfunction(obj):
         context[name] = obj
-    
-
-  @measure
-  def addEdges(self, edges):
-    self.edges.clear()
-    for edge in edges:
-      self.edges[edge] = True
 
 
   def addData(self, cell, value):
@@ -47,10 +38,6 @@ class Scope:
     context = self.context
     for tableId in self.tables:
       context[tableId] = UserTable(tableId, self)
-
-  def isResolved(self, edge):
-    return edge in self.edges
-
 
   @measure
   def evaluate(self, node: Node, formula: str):
@@ -137,7 +124,7 @@ class UserTable:
         db.colRef(self.tableId, 'id'), # Depends on id column (for adding and removing)
         (scope.colRef, 'n')) # In rows that we store in the formula cell in current row
       
-      addEdge(self.scope.db, byId)
+      add_edge(self.scope.db, byId)
 
       # And on all columns that satisfies the filter
       for filterCol, filterValue in kwargs.items():
@@ -150,7 +137,7 @@ class UserTable:
             (db.colRef(scope.tableId, filterCol), 'n') # That can be read from this table filterCol column in current row
           )
         )
-        addEdge(self.scope.db, byFilter)
+        add_edge(self.scope.db, byFilter)
 
       # Row ids for each of the record, can be read from this cell
       relation = (scope.tableId, scope.colId, 'n')
@@ -168,14 +155,14 @@ class UserTable:
         
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
         # a dependency upfront.
-        addEdge(self.scope.db, byValue)
+        add_edge(self.scope.db, byValue)
 
       # Now inform that we had a dependency on that record (for removals)
       byId = Edge(
         self.scope.colRef, self.scope.node.rowId,
         db.colRef(self.tableId, 'id'), rowId
       )
-      addEdge(self.scope.db, byId)
+      add_edge(self.scope.db, byId)
 
 
     for filterCol, filterValue in kwargs.items():
@@ -187,7 +174,7 @@ class UserTable:
           db.colRef(self.tableId, 'id'), db.colRef(self.tableId, filterCol), filterValue
         )
       )
-      addEdge(self.scope.db, byFilter)
+      add_edge(self.scope.db, byFilter)
     
     return RecList(self.scope, self.tableId, rowIds, None)
 
@@ -225,14 +212,14 @@ class UserTable:
         
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
         # a dependency upfront.
-        addEdge(self.scope.db, byValue)
+        add_edge(self.scope.db, byValue)
 
     for k, v in kwargs.items():
       byFilter = Edge(
         self.scope.colRef, self.scope.node.rowId,
         db.colRef(self.tableId, k), (db.colRef(self.tableId, 'id'), db.colRef(self.tableId, k), v)
       )
-      addEdge(self.scope.db, byFilter)
+      add_edge(self.scope.db, byFilter)
 
     if rowId:
       # Now inform that we had a dependency on that record (for removals)
@@ -240,7 +227,7 @@ class UserTable:
         self.scope.colRef, self.scope.node.rowId,
         db.colRef(self.tableId, 'id'), rowId
       )
-      addEdge(self.scope.db, byId)
+      add_edge(self.scope.db, byId)
 
     if not rowId:
       return EmptyRec(self.scope, self.tableId)
@@ -277,33 +264,30 @@ class Rec:
     self.id = rowId
 
   @measure
-  def __getattr__(self, name: str) -> Any:
+  def __getattr__(self, fieldId: str) -> Any:
     db = self.scope.db
 
-    field = Cell(self.tableId, name, self.rowId)
-
+    fieldRef = db.colRef(self.tableId, fieldId)
     # First check if scope even knows about this requirement, that we need a column from a current row.
-    fieldNode = Node(db.colRef(field.tableId, field.colId), self.relation)
-
-    # Now check if we have this edge in our scope, this is a relative edge.
-    
     left_rel = self.scope.rowId if type(self.relation) == int else 'n'
 
     edge = Edge(
       self.scope.colRef, left_rel,
-      fieldNode.colRef, self.relation)
+      fieldRef, self.relation)
 
-    if left_rel == 'n' and not edge in self.scope.edges:
+    if left_rel == 'n' and not has_edge(self.scope.db, edge):
       raise UnresolvedCellError(edge)
     
-    addEdge(self.scope.db, edge)
+    add_edge(self.scope.db, edge)
     
     # We have this data, so we can get it from the scope using current row value.
-    value = db.resolve(field)
+    value = db.resolve_raw(self.tableId, fieldId, self.rowId)
 
     # Most of the time we will return just the value, but sometimes we need to create a dynamic
     # type, for example for reference columns
-    colType = self.scope.tables[field.tableId][field.colId]['type'] if field.colId != "id" else "Int"
+    colType = self.scope.tables[self.tableId][fieldId]['type'] if fieldId != "id" else "Int"
+
+    fieldNode = (fieldRef, self.relation)
 
     # For reference list columns, we need to create a new record
     if colType.startswith('RefList'):

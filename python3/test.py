@@ -1,45 +1,40 @@
-from typing import Any
+import sqlite3
+import time
 
 
-class Mem:
-  def __init__(self, size: int = 1):
-    self.cache = dict()
-    self.size = size
-  
-  def __getitem__(self, name: Any) -> Any:
-    if self.size > 1 and not name in self.cache:
-      mem = Mem(self.size - 1)
-      self.cache[name] = mem
-      return mem
-    return self.cache.get(name, None)
-
-  def __contains__(self, name: Any) -> bool:
-    return name in self.cache
-
-  def __setitem__(self, name: Any, value: Any):
-    assert self.size == 1
-    self.cache[name] = value
-
-  def remove(self, name: Any):
-    if name in self.cache:
-      del self.cache[name]
+conn = sqlite3.connect('s50.grist')
 
 
-m = Mem(3)
+# Start measuring time
+start = time.time()
 
-m["aa"]["bb"]["cc"] = 1
+# And now recalculate
 
-print(m["aa"]["bb"]["cc"])
-print(m["aa"]["bb"])
-print(m["aa"])
+# conn.execute('''
 
-print("aa" in m)
-print("bb" in m["aa"])
-print("cc" in m["aa"]["bb"])
+# SELECT
+#         g.lColumn as lColumn,
+#         g.lRow as lRow,
+#         g.rColumn as rColumn,
+#         g.rRow as rRow
+#       FROM changes as c
+#       JOIN graph as g on g.rRow = c.rowId and c.colRef = g.rColumn
 
-m["aa"]["bb"].remove("cc")
-print("cc" in m["aa"]["bb"])
+# ''').fetchall()
+
+conn.execute('''
+
+SELECT *
+      FROM changes as c
+      JOIN graph as g on g.rRow = c.rowId and c.colRef = g.rColumn
+
+''').fetchall()
 
 
-print(1 in m["aa"]["bb"])
-print(1 in m["aa"])
+# Stop measuring time
+end = time.time()
+
+# Print the time
+print("Time: %fs %ims" % (end - start, (end - start) * 1000))
+
+conn.close()

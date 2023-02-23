@@ -1,60 +1,13 @@
 import json
 import sqlite3
 from typing import Any, Dict, List, Tuple
-from common import DEBUG, Cell, Edge, Mem, Summary, decode, esc, measure
-from sqldatabase import SqlDatabase
-
-
-class RowCache:
-
-  __slots__ = ['db', 'table_row']
-
-  def __init__(self, db):
-    self.db: Database = db
-    self.table_row = Mem(2)
-  
-
-  def resolve(self, cell: Cell):
-    return self.prev(cell.tableId, cell.rowId, [cell.colId])[0]
-  
-
-  def add(self, tableId, rowId, data: Dict[str, Any]):
-    row = {"id": rowId}
-    cols = self.db.columns(tableId)
-    for colId in cols.values():
-      if colId not in data:
-        row[colId] = None
-    row.update(data)
-    self.table_row[tableId][rowId] = row
-
-
-  def read(self, tableId, rowId):
-    if not rowId in self.table_row[tableId]:
-      self.refresh(tableId, rowId)
-
-  @measure
-  def refresh(self, tableId, rowId):
-    cols = self.db.columns(tableId)
-    colNames = list(cols.values())
-    data = self.db.query(f"SELECT {','.join(esc(x) for x in colNames)} FROM `{tableId}` WHERE rowId = ?", (rowId,)).fetchone()
-    self.add(tableId, rowId, dict(zip(colNames, data)))
-
-  def prev(self, tableId, rowId, keys) -> Tuple:
-    self.read(tableId, rowId)
-    return tuple(self.table_row[tableId][rowId][x] for x in keys)
-
-  def delete(self, tableId, rowId):
-    self.table_row[tableId].remove(rowId)
-
-  def update(self, tableId: str, rowId: int, info: Dict[str, Any]):
-    for key, value in info.items():
-      self.table_row[tableId][rowId][key] = value
+from common import DEBUG, Cell, Summary, decode, measure
+from .sqldatabase import SqlDatabase
 
 
 class Database(SqlDatabase):
   def __init__(self, filename = ':memory:', overwrite = False):
     super().__init__(filename, overwrite)
-    self.row = RowCache(self)
 
   def ignore(self, sql, args=None):
     try:
@@ -84,12 +37,16 @@ class Database(SqlDatabase):
 
   def clear_cache(self):
     self.cache = dict()
-    self.row = RowCache(self)
 
 
   @measure
   def resolve(self, cell: Cell):
-    return self.query(f"select `{cell.colId}` from `{cell.tableId}` where id = ?", (cell.rowId,)).fetchone()[0]
+    return self.resolve_raw(cell.tableId, cell.colId, cell.rowId)
+
+
+  @measure
+  def resolve_raw(self, tableId, colId, rowId):
+    return self.query(f"select `{colId}` from `{tableId}` where id = ?", (rowId,)).fetchone()[0]
 
 
   @measure

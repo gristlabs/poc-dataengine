@@ -3,8 +3,6 @@ import os
 from typing import Any
 from common import DEBUG, measure
 
-
-
 class SqlDatabase:
   def __init__(self, filename = ':memory:', overwrite = False):
     self.filename = filename
@@ -97,8 +95,6 @@ class SqlDatabase:
     ''')
     self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
 
-
-
     # Schema for graph
     self._sql.execute('''
     CREATE UNIQUE INDEX IF NOT EXISTS "changes_auto" ON "changes" (
@@ -126,7 +122,6 @@ class SqlDatabase:
       )
     ''')
 
-    
 
     self._sql.execute('''
       CREATE INDEX IF NOT EXISTS graph_direct ON graph (
@@ -147,36 +142,7 @@ class SqlDatabase:
     ''')
 
     
-    EMPTY_GRAPH = 'SELECT 1 as lColumn, 1 as lRow, 1 as rColumn, 1 as rRow FROM (SELECT 1 WHERE 0)'
-
-    self._sql.execute(f'CREATE VIEW IF NOT EXISTS generic_graph AS {EMPTY_GRAPH}')
-    self._sql.execute(f'CREATE VIEW IF NOT EXISTS order_graph AS {EMPTY_GRAPH}')
-    self._sql.execute(f'CREATE VIEW IF NOT EXISTS to_invalidate AS select 1 colRef, 2 rowId where 1!=1')
-    self._sql.execute(f'CREATE VIEW IF NOT EXISTS can_invalidate AS select colRef, rowId from recalc')
-
-    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_generic AS
-
-      select
-        lt.tableId as l_tableId,
-        l.colId as l_colId,
-        l.id as l_colRef,
-        g.lRow as l_rowId,
-
-        rt.tableId as r_tableId,
-        r.colId as r_colId,
-        r.id as r_colRef,
-        g.rRow as r_rowId
-      from generic_graph g
-      join _grist_Tables_column as l on l.id = lColumn
-      join _grist_Tables_column as r on r.id = rColumn
-      join _grist_Tables as lt on lt.id = l.parentId
-      join _grist_Tables as rt on rt.id = r.parentId
-    
-    ''')
-
-
     self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_graph AS
-
       select
         lt.tableId as l_tableId,
         l.colId as l_colId,
@@ -195,8 +161,18 @@ class SqlDatabase:
     
     ''')
 
-    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_changes AS
+    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_recalc AS
+      select 
+        lt.tableId as tableId,
+        l.colId as colId,
+        l.id as colRef,
+        c.rowId as rowId
+      from recalc c
+      join _grist_Tables_column as l on l.id = c.colRef
+      join _grist_Tables as lt on lt.id = l.parentId
+    ''')
 
+    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_changes AS
       select 
         lt.tableId as tableId,
         l.colId as colId,
@@ -205,7 +181,6 @@ class SqlDatabase:
       from changes c
       join _grist_Tables_column as l on l.id = c.colRef
       join _grist_Tables as lt on lt.id = l.parentId
-    
     ''')
 
 

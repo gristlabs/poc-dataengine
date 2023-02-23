@@ -8,7 +8,7 @@ import six
 import astroid
 import asttokens
 # type: ignore 
-import textbuilder
+import common.textbuilder as textbuilder
 
 DOLLAR_REGEX = re.compile(r'\$(?=[a-zA-Z_][a-zA-Z_0-9]*)')
 
@@ -77,7 +77,7 @@ def make_formula_body(formula, default_value, assoc_value=None):
       lazy_args_slice = LAZY_ARG_FUNCTIONS.get(node.func.id)
       if lazy_args_slice:
         for arg in node.args[lazy_args_slice]:
-          start, end = map(tmp_formula.map_back_offset, atok.get_text_range(arg))
+          start, end = map(tmp_formula.map_back_offset, atok.get_text_range(arg)) # type: ignore
           patches.append(textbuilder.make_patch(formula, start, start, 'lambda: ('))
           patches.append(textbuilder.make_patch(formula, end, end, ')'))
 
@@ -333,7 +333,7 @@ class InferRecAssignment(InferenceTip):
   """
   Inference helper to raise exception on assignment to `rec`.
   """
-  node_class = astroid.nodes.AssignName
+  node_class = astroid.nodes.AssignName# type: ignore
 
   @classmethod
   def filter(cls, node):
@@ -349,11 +349,11 @@ class InferRecAttrAssignment(InferenceTip):
   """
   Inference helper to raise exception on assignment to `rec`.
   """
-  node_class = astroid.nodes.AssignAttr
+  node_class = astroid.nodes.AssignAttr # type: ignore
 
   @classmethod
   def filter(cls, node):
-    if isinstance(node.expr, astroid.nodes.Name) and node.expr.name == 'rec':
+    if isinstance(node.expr, astroid.nodes.Name) and node.expr.name == 'rec': # type: ignore
       raise GristSyntaxError("You can't assign a value to a column with `=`. "
                              "If you mean to check for equality, use `==` instead.",
           ('<string>', node.lineno, node.col_offset, ""))
@@ -378,7 +378,7 @@ def parse_grist_names(builder):
 
   with use_inferences(InferReferenceColumn, InferReferenceFormula, InferLookupReference,
                       InferLookupComprehension, InferAllReference, InferAllComprehension):
-    atok = asttokens.ASTTokens(code_text, tree=astroid.builder.parse(code_text))
+    atok = asttokens.ASTTokens(code_text, tree=astroid.builder.parse(code_text)) # type: ignore
 
   def make_tuple(start, end, table_id, col_id):
     name = col_id or table_id
@@ -393,29 +393,29 @@ def parse_grist_names(builder):
       return (in_value, in_patch.start, table_id, col_id)
 
   parsed_names = []
-  for node in asttokens.util.walk(atok.tree):
-    if isinstance(node, astroid.nodes.Name):
+  for node in asttokens.util.walk(atok.tree): # type: ignore
+    if isinstance(node, astroid.nodes.Name): # type: ignore
       obj = infer(node)
       if _is_table(obj):
         start, end = atok.get_text_range(node)
-        parsed_names.append(make_tuple(start, end, obj.name, None))
+        parsed_names.append(make_tuple(start, end, obj.name, None)) # type: ignore
 
-    elif isinstance(node, astroid.nodes.Attribute):
+    elif isinstance(node, astroid.nodes.Attribute): # type: ignore
       obj = infer(node.expr)
-      if isinstance(obj, astroid.bases.Instance):
-        cls = obj._proxied
+      if isinstance(obj, astroid.bases.Instance): # type: ignore
+        cls = obj._proxied # type: ignore
         if _is_table(cls):
           tok = node.last_token
           start, end = tok.startpos, tok.endpos
           parsed_names.append(make_tuple(start, end, cls.name, node.attrname))
-    elif isinstance(node, astroid.nodes.Keyword):
+    elif isinstance(node, astroid.nodes.Keyword): # type: ignore
       func = node.parent.func
-      if isinstance(func, astroid.nodes.Attribute) and func.attrname in _lookup_method_names:
+      if isinstance(func, astroid.nodes.Attribute) and func.attrname in _lookup_method_names: # type: ignore
         obj = infer(func.expr)
         if _is_table(obj):
           tok = node.first_token
           start, end = tok.startpos, tok.endpos
-          parsed_names.append(make_tuple(start, end, obj.name, node.arg))
+          parsed_names.append(make_tuple(start, end, obj.name, node.arg)) # type: ignore
 
   return [name for name in parsed_names if name]
 

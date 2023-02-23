@@ -28,7 +28,7 @@ import axios, {AxiosRequestConfig} from 'axios';
 import * as fs from 'fs';
 import Papa from 'papaparse';
 
-const apiKey = '5ce4f08a1ed8469a0cb3abc96c4d0107b90d0d11';
+const apiKey = process.env.GRIST_API_KEY || '5ce4f08a1ed8469a0cb3abc96c4d0107b90d0d11';
 if (!apiKey) {
   throw new Error('GRIST_API_KEY not set');
 }
