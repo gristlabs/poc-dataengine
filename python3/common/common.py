@@ -3,8 +3,8 @@ from ctypes import Union
 import time
 from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
 
-DEBUG = False
-STATS = True
+DEBUG = True
+STATS = not DEBUG
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')

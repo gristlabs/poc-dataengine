@@ -77,6 +77,8 @@ class Database(SqlDatabase):
 
   @measure
   def colId(self, colRef: int) -> str:
+    if colRef == 0:
+      return 'id'
     try:
       id = self.cache.get(('colId', colRef))
       if id:
@@ -180,7 +182,6 @@ class Database(SqlDatabase):
     def invoke():
       self.update(f"CREATE TABLE `{tableId}` (id INTEGER PRIMARY KEY)")
       self.update(f"INSERT INTO _grist_Tables (tableId) VALUES (?)", (tableId,))
-      self.AddColumn(['AddColumn', tableId, 'id', {}])
       if len(action) == 2:
         return
       # Add any other columns from the dict in action[2]
@@ -228,13 +229,10 @@ class Database(SqlDatabase):
     values = list(convert(val) for val in info.values())
     def invoke():
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
-      changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys()) + ((self.colRef(tableId, 'id'), rowId),)
+      changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys())
       self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
-      # self.row.add(tableId, rowId, info)
       return rowId
     return self.tran(invoke)
-
-
 
 
   def UpdateRecord(self, action):
@@ -255,7 +253,6 @@ class Database(SqlDatabase):
       changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(keys) if prev[index] != values[index]]
       if changed:
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
-      # self.row.update(tableId, rowId, info)
     self.tran(doUpdateRecord)
 
 
@@ -265,7 +262,6 @@ class Database(SqlDatabase):
     rowId = action[2]
     def invoke():
       self.update(f"DELETE FROM `{tableId}` WHERE id = ?", (rowId,))
-      # self.row.delete(tableId, rowId)
     self.tran(invoke)
 
 
@@ -352,13 +348,6 @@ def migrate(file):
     # Read each column and encode all list to JSON arrays
     tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
     for id, tableId in tables:
-
-      # Add id column
-      cursor.execute(f'''
-        INSERT INTO _grist_Tables_column (parentId, colId, type, isFormula, formula)
-        VALUES (?, 'id', 'Int', False, '')
-      ''', (id,))
-
       columns = cursor.execute("SELECT colId, type FROM _grist_Tables_column WHERE parentId = ?", (id,)).fetchall()
       for colId, colType in columns:
         if colType.startswith('Ref:'):

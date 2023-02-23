@@ -118,21 +118,13 @@ class UserTable:
 
 
     if self.scope.colId == 'group':
-      # This cell depends on id column in rows that are stored in this cell
-      byId = Edge(
-        scope.colRef, 'n',
-        db.colRef(self.tableId, 'id'), # Depends on id column (for adding and removing)
-        (scope.colRef, 'n')) # In rows that we store in the formula cell in current row
-      
-      add_edge(self.scope.db, byId)
-
       # And on all columns that satisfies the filter
       for filterCol, filterValue in kwargs.items():
         byFilter = Edge(
           scope.colRef, # Formula column
           'n', # In all rows
           db.colRef(self.tableId, filterCol), # depends on the column that we are testing
-          (db.colRef(self.tableId, 'id'), # In rows (read from the id column)
+          (0, # In rows (read from the id column)
             db.colRef(self.tableId, filterCol), # Where filterCol has a value
             (db.colRef(scope.tableId, filterCol), 'n') # That can be read from this table filterCol column in current row
           )
@@ -157,13 +149,6 @@ class UserTable:
         # a dependency upfront.
         add_edge(self.scope.db, byValue)
 
-      # Now inform that we had a dependency on that record (for removals)
-      byId = Edge(
-        self.scope.colRef, self.scope.node.rowId,
-        db.colRef(self.tableId, 'id'), rowId
-      )
-      add_edge(self.scope.db, byId)
-
 
     for filterCol, filterValue in kwargs.items():
       byFilter = Edge(
@@ -171,7 +156,7 @@ class UserTable:
         db.colRef(self.tableId, filterCol), # Depends on a lookup column in any row in this table
         (
           # Were we can find in the filterCol filterVal
-          db.colRef(self.tableId, 'id'), db.colRef(self.tableId, filterCol), filterValue
+          0, db.colRef(self.tableId, filterCol), filterValue
         )
       )
       add_edge(self.scope.db, byFilter)
@@ -217,17 +202,9 @@ class UserTable:
     for k, v in kwargs.items():
       byFilter = Edge(
         self.scope.colRef, self.scope.node.rowId,
-        db.colRef(self.tableId, k), (db.colRef(self.tableId, 'id'), db.colRef(self.tableId, k), v)
+        db.colRef(self.tableId, k), (0, db.colRef(self.tableId, k), v)
       )
       add_edge(self.scope.db, byFilter)
-
-    if rowId:
-      # Now inform that we had a dependency on that record (for removals)
-      byId = Edge(
-        self.scope.colRef, self.scope.node.rowId,
-        db.colRef(self.tableId, 'id'), rowId
-      )
-      add_edge(self.scope.db, byId)
 
     if not rowId:
       return EmptyRec(self.scope, self.tableId)
@@ -318,6 +295,7 @@ class UnresolvedCellError(Exception):
 
   def __init__(self, edge: Edge):
     self.edge = edge
+
 
 class RecList:
   __slots__ = ('scope', 'tableId', 'rowId', 'relation', '_value', 'n')

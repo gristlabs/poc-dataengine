@@ -218,6 +218,19 @@ class Engine:
         add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
 
 
+  def AddRecord(self, action):
+    rowId = self.db.apply(action)
+    tableId = action[1]
+    # Add to recalc every formula column in this row
+    self.db.update(f'''
+      INSERT OR IGNORE INTO recalc (colRef, rowId)
+      SELECT c.id, ?
+      FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
+      AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
+    ''', (rowId, tableId))
+    return rowId
+
+
   @measure
   def AddSummary(self, action: list):
     self.db.AddSummary(action)
@@ -232,17 +245,13 @@ class Engine:
     colInfo = action[3]
     self.db.apply(action)
     self.readSchema()
-    # If this is a formula column make it depend on id column.
-    if colInfo.get("isFormula", False):
-      add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
-      # Recalc a whole column
+    if colInfo.get("isFormula", False) and colInfo.get('formula', ''):
       self.db.update(f'''
         INSERT OR IGNORE INTO recalc (colRef, rowId)
         SELECT c.id, T.id
-        FROM `{tableId}` T
-        JOIN _grist_Tables_column c
-          ON c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?) AND c.colId = ?
-      ''', (tableId, colId))
+        FROM `{tableId}` as T
+        JOIN _grist_Tables_column c ON c.colId = ?
+    ''', (colId,))
 
   
   def Calculate(self, action):
@@ -279,11 +288,17 @@ class Engine:
     assert isinstance(rowId, int)
     assert isinstance(tableId, str)
     # Before deleting the record, we need to invalidate all formulas that depend on it.
+    # We will do it by adding to the recalc all columns that depend on this columns
+    tableRef = self.tables[tableId]['_id']
     self.db.update(f'''
       INSERT OR IGNORE INTO changes (colRef, rowId)
-      VALUES (?, ?)
-    ''', (self.db.colRef(tableId, "id"), rowId))
-    self.invalidate()
+      SELECT id, ?
+      FROM _grist_Tables_column c WHERE parentId = ?
+    ''', (rowId, tableRef))
+    # Invalidate every listener
+    self.invalidate_cells()
+    self.clear_changes()
+    # And now we can delete the record
     self.db.apply(action)
 
 

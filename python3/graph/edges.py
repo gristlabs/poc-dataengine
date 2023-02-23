@@ -55,7 +55,7 @@ def read_edges(db:Database, list):
     # rRow can be number, n, or *
     # but if there is a filter rRow is (rTable, id, rColumn, filter)
     if filter is None:
-      rRow = (db.siblingRef(rColumn, 'id'), rColumn, filter)
+      rRow = (0, rColumn, filter)
     else:
       rRow = parse_db_expression(rRow)
 
@@ -70,11 +70,11 @@ def relation_join(db: Database, rel, multi: Set[int], root: Edge, depth=2):
     return f'CROSS JOIN {db.tableId(root.lColumn)} as Tn'
   else:
     if len(rel) == 2:
-      rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
+      rel = (rel[0], 0, rel[1])
 
-    tableId = db.tableId(rel[0])
-    resultCol = db.colId(rel[0])
-    filterCol = db.colId(rel[1])
+    tableId = db.tableId(rel[0] if rel[0] != 0 else rel[1])
+    resultCol = 'id' if rel[0] == 0 else db.colId(rel[0])
+    filterCol = 'id' if rel[1] == 0 else db.colId(rel[1])
 
     if rel[0] in multi:
       return f'''
@@ -98,9 +98,9 @@ def relation_filter(db: Database, rel, multi: Set[int], root: Edge, depth=2, col
     return f'T{depth - 1}.`{col}` = Tn.id'
   else:
     if len(rel) == 2:
-      rel = (rel[0], db.siblingRef(rel[0], 'id'), rel[1])
-    resultCol = db.colId(rel[0])
-    filterCol = db.colId(rel[1])
+      rel = (rel[0], 0, rel[1])
+    resultCol = 'id' if rel[0] == 0 else db.colId(rel[0])
+    filterCol = 'id' if rel[1] == 0 else db.colId(rel[1])
     return f'''
       T{depth - 1}.`{col}` = T{depth}.`{resultCol}`
       AND
