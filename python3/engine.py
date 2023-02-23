@@ -200,12 +200,7 @@ class Engine:
     assert type(formula) == str, "Formula is not a string: {}".format(formula)
     assert formula
     try:
-      tableId = self.db.tableId(node.colRef)
-      colId = self.db.colId(node.colRef)
-      # print(f'Calculating {tableId}.{colId} in row {node.rowId} with formula "{formula}"')
-      result = self.scope.evaluate(node, formula)
-      # print(f'Result: {result}')
-      return result
+      return self.scope.evaluate(node, formula)
     except UnresolvedCellError as e:
       addEdge(self.db, e.edge)
       return "retry"
