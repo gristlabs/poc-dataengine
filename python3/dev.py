@@ -29,7 +29,9 @@ def main(file):
     print(f'Radius: {radius}')
     prev = db.query("select count(*),  PlanetRadiusMiles from SalesRecords group by PlanetRadiusMiles").fetchall()
     with Engine(db) as en:
-      en.apply(["UpdateRecord", "Planets", 1, {"RadiusMiles": radius}])
+      def start():
+        en.apply(["UpdateRecord", "Planets", 1, {"RadiusMiles": radius}])
+      db.tran(start)
     
     after = db.query("select count(*),  PlanetRadiusMiles from SalesRecords group by PlanetRadiusMiles").fetchall()
 
