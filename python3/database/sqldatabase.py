@@ -14,7 +14,7 @@ class SqlDatabase:
       os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
       os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
     
-    self.cache = dict() # schema cache, cleared after every schema action
+    self.schema_cache = dict() # schema cache, cleared after every schema action
 
   @measure
   def update(self, sql, arg: Any=None):
@@ -103,18 +103,6 @@ class SqlDatabase:
     )
     ''')
 
-    # Schema for graph
-    self._sql.execute('''
-      CREATE TABLE IF NOT EXISTS graph (
-      type TEXT default 't',
-      lColumn INTEGER,
-      lRow INTEGER,
-      rColumn INTEGER,
-      rRow INTEGER,
-      filter BLOB DEFAULT '',
-      PRIMARY KEY(type, lColumn, lRow, rColumn, rRow, filter))
-    ''')
-
     self._sql.execute('''
       CREATE INDEX IF NOT EXISTS "_grist_Tables_column_parent" ON "_grist_Tables_column" (
         "parentId",
@@ -123,43 +111,46 @@ class SqlDatabase:
     ''')
 
 
+    # Schema for graph
     self._sql.execute('''
-      CREATE INDEX IF NOT EXISTS graph_direct ON graph (
-        type, typeof(lRow), typeof(rRow)
+      CREATE TABLE IF NOT EXISTS graph (
+      lColumn INTEGER,
+      rColumn INTEGER,
+      rRow JSON,
+      PRIMARY KEY(lColumn, rColumn, rRow))
+    ''')
+
+    self._sql.execute('''
+      CREATE TABLE IF NOT EXISTS cell_graph (
+      lColumn INTEGER,
+      lRow INTEGER,
+      rColumn INTEGER,
+      rRow INTEGER,
+      PRIMARY KEY(lColumn, lRow, rColumn, rRow))
+    ''')
+
+    self._sql.execute('''
+      CREATE TABLE IF NOT EXISTS filter_graph (
+      lColumn INTEGER,
+      lRow INTEGER,
+      rColumn INTEGER,
+      filter INTEGER,
+      PRIMARY KEY(lColumn, lRow, rColumn, filter))
+    ''')
+
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_1 ON cell_graph (
+        lColumn, rColumn
       )
     ''')
 
     self._sql.execute('''
-      CREATE INDEX IF NOT EXISTS graph_type ON graph (
-        type
+      CREATE INDEX IF NOT EXISTS graph_2 ON filter_graph (
+        lColumn, rColumn
       )
     ''')
 
-    self._sql.execute('''
-      CREATE INDEX IF NOT EXISTS graph_filter ON graph (
-        type, filter != ''
-      )
-    ''')
-
-    
-    self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_graph AS
-      select
-        lt.tableId as l_tableId,
-        l.colId as l_colId,
-        l.id as l_colRef,
-        g.lRow as l_rowId,
-
-        rt.tableId as r_tableId,
-        r.colId as r_colId,
-        r.id as r_colRef,
-        g.rRow as r_rowId
-      from graph g
-      join _grist_Tables_column as l on l.id = lColumn
-      join _grist_Tables_column as r on r.id = rColumn
-      join _grist_Tables as lt on lt.id = l.parentId
-      join _grist_Tables as rt on rt.id = r.parentId
-    
-    ''')
 
     self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_recalc AS
       select 

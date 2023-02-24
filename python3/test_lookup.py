@@ -24,6 +24,25 @@ class LookupTests(unittest.TestCase):
           en.apply(["UpdateRecord", "Users", 1, {"Name": "Test %d" % i}])
           self.assertEqual(db.query("select UserName from Logs").fetchone()[0], "Test %d" % i)
 
+  def test_lookup_id(self):
+    with Database("lookupid.db", True) as db:
+      with Engine(db) as en:
+        en.apply(["AddTable", "Log"])
+        en.apply(["AddColumn", "Log", "Value", {"type": "Int"}])
+        en.apply(["AddColumn", "Log", "Sum", {"type": "Int", "formula": '''(Log.lookupOne(id=($id-1)).Sum + $Value) if Log.lookupOne(id=($id-1)).id else $Value''', "isFormula": True}])
+
+        en.apply(["AddRecord", "Log", None, {"Value": 1}])
+        en.apply(["AddRecord", "Log", None, {"Value": 2}])
+        en.apply(["AddRecord", "Log", None, {"Value": 3}])
+        
+        self.assertEqual(db.query("select Sum from Log where id = 3").fetchone()[0], 6)
+
+        # Remove second record
+        en.apply(["DeleteRecord", "Log", 2])
+
+        self.assertEqual(db.query("select Sum from Log where id = 3").fetchone()[0], 3)
+
+
 if __name__ == '__main__':
   unittest.main()
   print_times()

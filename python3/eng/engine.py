@@ -78,6 +78,7 @@ class Engine:
   @measure
   def recalculate(self, limit=None):
     last_size = None
+    self.loop = 0
     read = 0
     while self.recalculateBatch():
       if "STATS" in os.environ or limit or True:
@@ -107,6 +108,8 @@ class Engine:
     if not nextCells:
       return False
 
+    print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
+
     # Prepare scope with a schema we have
     self.prepareScope()
 
@@ -115,6 +118,10 @@ class Engine:
 
     # Update cells
     for cell in nextCells:
+      self.loop += 1
+      if self.loop % 5000 == 0:
+        print("Loop: {}".format(self.loop))
+
       result = self.execute_formula(cell)
       if result == "retry":
         break
@@ -177,7 +184,7 @@ class Engine:
   def getNextCells(self):
     result = self.db.query('''
       select distinct colRef, rowId from queue
-      limit 50000
+      limit 100000
     ''')
     return [Node(x[0], x[1]) for x in result.fetchall()]
 
@@ -291,9 +298,23 @@ class Engine:
       SELECT id, ?
       FROM _grist_Tables_column c WHERE parentId = ?
     ''', (rowId, tableRef))
+    # Also add dummy id column so that any lookup is invalidated
+    self.db.update(f'''
+      INSERT OR IGNORE INTO changes (colRef, rowId)
+      SELECT ?, ?
+    ''', (-tableRef, rowId,))
     # Invalidate every listener
     self.invalidate_cells()
     self.clear_changes()
+    # Now remove this row from the recalc table
+    self.db.update(f'''
+      DELETE FROM recalc
+      WHERE rowId = ? and colRef IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?)
+    ''', (rowId, tableRef))
+    self.db.update(f'''
+      DELETE FROM recalc
+      WHERE rowId = ? and colRef = ?
+    ''', (rowId, -tableRef))
     # And now we can delete the record
     self.db.apply(action)
 
@@ -305,14 +326,19 @@ class Engine:
     assert isinstance(tableId, str)
     # Before deleting the record, we need to invalidate all formulas that depend on it.
     self.db.update(f'''
-      DELETE FROM graph
+      DELETE FROM cell_graph
       WHERE lRow = ?
       AND lColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?))
     ''', (rowId, tableId))
     self.db.update(f'''
-      DELETE FROM graph
+      DELETE FROM cell_graph
       WHERE rRow = ?
       AND rColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?))
+    ''', (rowId, tableId))
+    self.db.update(f'''
+      DELETE FROM filter_graph
+      WHERE lRow = ?
+      AND lColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?))
     ''', (rowId, tableId))
     self.invalidate()
     self.db.apply(action)

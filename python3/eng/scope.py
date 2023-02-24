@@ -246,7 +246,7 @@ class Rec:
 
     fieldRef = db.colRef(self.tableId, fieldId)
     # First check if scope even knows about this requirement, that we need a column from a current row.
-    left_rel = self.scope.rowId if type(self.relation) == int else 'n'
+    left_rel = self.scope.rowId if isinstance(self.relation, int) else 'n'
 
     edge = Edge(
       self.scope.colRef, left_rel,
@@ -300,7 +300,7 @@ class UnresolvedCellError(Exception):
 class RecList:
   __slots__ = ('scope', 'tableId', 'rowId', 'relation', '_value', 'n')
 
-  def __init__(self, scope: Scope, tableId: str, rowId: str|List[int], relation: Any):
+  def __init__(self, scope: Scope, tableId: str, rowId, relation: Any):
     self.scope = scope
     self.tableId = tableId
     self.rowId = rowId

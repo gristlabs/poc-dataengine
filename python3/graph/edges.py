@@ -6,18 +6,17 @@ from database import Database
 
 
 @measure
-def get_trigger_relative_edges(db: Database) -> Set[Edge]:
+def get_edges(db: Database) -> Set[Edge]:
 
-  if db.cache.get("get_trigger_relative_edges"):
-    return cast(Set[Edge], db.cache.get("get_trigger_relative_edges"))
+  if db.schema_cache.get("get_trigger_relative_edges"):
+    return cast(Set[Edge], db.schema_cache.get("get_trigger_relative_edges"))
 
   list = db.query('''
-    SELECT type, lColumn, lRow, rColumn, rRow, filter FROM graph
-    WHERE type = 't' and typeof(lRow) = 'text' and typeof(rRow) = 'text'
+    SELECT lColumn, rColumn, rRow FROM graph
   ''').fetchall()
   list = set(read_edges(db, list))
 
-  db.cache["get_trigger_relative_edges"] = list
+  db.schema_cache["get_trigger_relative_edges"] = list
 
   return list
 
@@ -42,25 +41,11 @@ def parse_db_expression(rel):
 def read_edges(db:Database, list):
   edges: List[Edge] = []
   for item in list:
-    type = item[0]
-    lColumn = item[1]
-    lRow = item[2]
-    rColumn = item[3]
-    rRow = item[4]
-    filter = item[5]
-
-    if filter == '':
-      filter = None if rRow == 0 else ''
-
-    # rRow can be number, n, or *
-    # but if there is a filter rRow is (rTable, id, rColumn, filter)
-    if filter is None:
-      rRow = (0, rColumn, filter)
-    else:
-      rRow = parse_db_expression(rRow)
-
-    edge = Edge(lColumn, lRow, rColumn, rRow, type)
-
+    lColumn = item[0]
+    rColumn = item[1]
+    rRow = item[2]
+    rRow = parse_db_expression(rRow)
+    edge = Edge(lColumn, 'n', rColumn, rRow)
     edges.append(edge)
   return edges
 

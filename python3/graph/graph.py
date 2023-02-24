@@ -4,7 +4,7 @@ from common import Edge, measure
 from database import Database
 from .queue import queue_view
 from .invalidate import invalidated_view
-from .edges import get_trigger_relative_edges
+from .edges import get_edges
 
 # This is a generic module to handle the graph generation.
 
@@ -50,58 +50,55 @@ from .edges import get_trigger_relative_edges
 @measure
 def add_edge(db: Database, e: Edge):
 
-  # check if we have this edge already
-  if e.lRow == 'n' and has_edge(db, e):
-    return
-
-  trigger = e.type
-
-  assert type(e.lColumn) == int and type(e.rColumn) == int, f'Invalid edge {e}'
-
-  lColumn = e.lColumn
-  lRow = e.lRow
-  rColumn = e.rColumn
-  rRow = e.rRow
-  filter = ''
-
-  if type(lRow) == int and isinstance(e.rRow, tuple) and len(rRow) == 3: # Filter
-    filter = rRow[2]
-    rRow = '*' if filter else 0
-  else:
-    if rRow == 'n' or rRow == '*' or type(rRow) == int:
-      rRow = rRow
+  regenerate = False
+  if e.lRow == 'n':
+    # Relative edge added to graph as it is.
+    if has_edge(db, e):
+      return
     else:
-      rRow = json.dumps(rRow)
+       rRow = e.rRow if e.rRow == 'n' else json.dumps(e.rRow)
+       db.update('''
+    INSERT OR IGNORE INTO graph (lColumn, rColumn, rRow)
+    VALUES (?, ?, ?)
+  ''', (e.lColumn, e.rColumn, rRow))
+       
+    regenerate = True
+  elif isinstance(e.rRow, int):
+    # Cell graph
+    db.update('''
+    INSERT OR IGNORE INTO cell_graph (lColumn, lRow, rColumn, rRow)
+    VALUES (?, ?, ?, ?)
+  ''', (e.lColumn, e.lRow, e.rColumn, e.rRow))
+  else:
+    # cell filter, lRow is tuple with a filter on rColumn
+    assert isinstance(e.lRow, int) and isinstance(e.rRow, tuple) and len(e.rRow) == 3, f'Invalid edge {e}'
+    filter = e.rRow[2]
+    db.update('''
+    INSERT OR IGNORE INTO filter_graph (lColumn, lRow, rColumn, filter)
+    VALUES (?, ?, ?, ?)
+  ''', (e.lColumn, e.lRow, e.rColumn, filter))
+    
+    new_value = db.query('select EXISTS(select 1 from filter_graph where lColumn = ? and rColumn = ?)', (e.lColumn, e.rColumn)).fetchone()[0]
+    if not new_value:
+      regenerate = True
 
-  db.update('''
-    INSERT OR IGNORE INTO graph (type,  lColumn, lRow, rColumn, rRow, filter)
-    VALUES (?, ?, ?, ?, ?, ?)
-  ''', (trigger, lColumn, lRow, rColumn, rRow, filter))
-
-
-  if type(lRow) == str and type(rRow) == str and trigger == 't':
-    db.cache.pop("get_trigger_relative_edges", None)
-
-  # We don't need to generate a graph for direct edges, it is already there
-  if type(lRow) == int:
-    return
-
-  # TODO: detect if we need to generate a graph for filter edges
-  
-  print(f'Generating graph for {e}')
-  generate_views(db)
+  if regenerate:
+    db.schema_cache.pop("get_trigger_relative_edges", None)
+    generate_views(db)
 
   return
 
 
 @measure
 def has_edge(db: Database, e: Edge) -> bool:
-  edges = get_trigger_relative_edges(db)
-  return e in edges
+  edges = get_edges(db)
+  has = e in edges
+  return has
 
 
 @measure
 def generate_views(db: Database):
+  print('Generating views...')
   invalidated_view(db)
   queue_view(db)
 

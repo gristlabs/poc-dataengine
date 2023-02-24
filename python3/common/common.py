@@ -1,10 +1,10 @@
 from collections import namedtuple
 from ctypes import Union
 import time
-from typing import Any, Dict, List, NamedTuple, NotRequired, TypedDict
+from typing import Any, Dict, List, NamedTuple, TypedDict
 
 DEBUG = False
-STATS = not DEBUG
+STATS = False
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')
@@ -13,7 +13,6 @@ class Edge(NamedTuple):
   lRow: Any
   rColumn: int
   rRow: Any
-  type: str = 't'
 
 Summary = namedtuple('Summary', 'tableId sourceId columns')
 
@@ -82,7 +81,7 @@ def measure(func):
   return wrapper
 
 
-def print_times(frames: List[Frame]|None = None, indent: int = 0):
+def print_times(frames= None, indent: int = 0):
   frames = list(current.kids.values()) if frames is None else frames
   for frame in sorted(frames, key=lambda x: x.total, reverse=True):
     total = frame.total

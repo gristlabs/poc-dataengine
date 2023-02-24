@@ -36,7 +36,7 @@ class Database(SqlDatabase):
 
 
   def clear_cache(self):
-    self.cache = dict()
+    self.schema_cache = dict()
 
 
   @measure
@@ -45,13 +45,16 @@ class Database(SqlDatabase):
 
 
   @measure
-  def resolve_raw(self, tableId, colId, rowId):
-    return self.query(f"select `{colId}` from `{tableId}` where id = ?", (rowId,)).fetchone()[0]
+  def resolve_raw(self, tableId, colId, rowId) -> Any:
+    value = self.query(f"select `{colId}` from `{tableId}` where id = ?", (rowId,)).fetchone()
+    if value is None:
+      return value
+    return value[0]
 
 
   @measure
   def columns(self, tableId) -> Dict[int, str]:
-    value = self.cache.get(('_columns', tableId))
+    value = self.schema_cache.get(('_columns', tableId))
     if value:
       return value
     value = self.query('''
@@ -59,37 +62,49 @@ class Database(SqlDatabase):
       WHERE parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
     ''', (tableId,))
     value = {x[0]: x[1] for x in value.fetchall()}
-    self.cache[('_columns', tableId)] = value
+    self.schema_cache[('_columns', tableId)] = value
     return value
 
   
-  def tables(self):
-    value = self.cache.get('_tables')
+  def tables(self) -> Dict[int, str]:
+    value = self.schema_cache.get('_tables')
     if value:
       return value
     value = self.query('''
       SELECT id, tableId FROM _grist_Tables
     ''')
     value = {x[0]: x[1] for x in value.fetchall()}
-    self.cache['_tables'] = value
+    self.schema_cache['_tables'] = value
+    return value
+  
+
+  def tableRef(self, tableId):
+    value = self.schema_cache.get(('_tableRe', tableId))
+    if value:
+      return value
+    value = self.query('''
+      SELECT id FROM _grist_Tables where tableId = ?
+    ''', (tableId,))
+    value = value.fetchone()[0]
+    self.schema_cache[('_tableRef', tableId)] = value
     return value
 
 
   @measure
   def colId(self, colRef: int) -> str:
-    if colRef == 0:
+    if colRef <= 0:
       return 'id'
     try:
-      id = self.cache.get(('colId', colRef))
+      id = self.schema_cache.get(('colId', colRef))
       if id:
         return id
-
+      
       id = self.query(f'''
         select colId from _grist_Tables_column c
         where c.id = ?
       ''', (colRef,)).fetchone()[0]
 
-      self.cache[('colId', colRef)] = id
+      self.schema_cache[('colId', colRef)] = id
 
       return id
     except:
@@ -97,71 +112,55 @@ class Database(SqlDatabase):
 
   @measure
   def tableId(self, colRef: int) -> str:
-    try:
-
-      id = self.cache.get(('tableId', colRef))
-      if id:
-        return id
-
-      id =  self.query(f'''
-        select t.tableId from _grist_Tables_column c
-        join _grist_Tables t on t.id = c.parentId
-        where c.id = ?
-      ''', (colRef,)).fetchone()[0]
-
-      self.cache[('tableId', colRef)] = id
-
+    id = self.schema_cache.get(('tableId', colRef))
+    if id:
       return id
-    except:
-      raise
+    
+    if colRef < 0:
+      id = self.query(f'''
+        select tableId from _grist_Tables
+        where id = ?
+      ''', (-colRef,)).fetchone()[0]
+      self.schema_cache[('tableId', colRef)] = id
+      return id
+
+    id = self.query(f'''
+      select t.tableId from _grist_Tables_column c
+      join _grist_Tables t on t.id = c.parentId
+      where c.id = ?
+    ''', (colRef,)).fetchone()[0]
+
+    self.schema_cache[('tableId', colRef)] = id
+    return id
 
   @measure
   def colRef(self, tableId: str, colId: str) -> int:
-    assert type(tableId) == str and type(colId) == str
-    try:
-      ref = self.cache.get(f'_colRef_{tableId}_{colId}')
-      if ref:
-        return ref
-
-      ref = self.query(f'''
-        select c.id from _grist_Tables_column c
-        join _grist_Tables t on t.id = c.parentId and t.tableId = ?
-        where c.colId = ?
-      ''', (tableId, colId)).fetchone()
-
-      if not ref:
-        raise Exception(f'No such column: {tableId}.{colId}')
-
-      self.cache[f'_colRef_{tableId}_{colId}'] = ref[0]
-
-      return ref[0]
-    except:
-      raise
-
-
-
-  @measure
-  def siblingRef(self, colRef: int, colId: str) -> int:
-    ref = self.cache.get(f'_siblingRef_{colRef}_{colId}')
+    ref = self.schema_cache.get(f'_colRef_{tableId}_{colId}')
     if ref:
       return ref
+    
+    if colId == 'id':
+      return -self.tableRef(tableId)
 
     ref = self.query(f'''
-      select c2.id from _grist_Tables_column c2
-      join _grist_Tables_column c1 on c1.parentId = c2.parentId and c1.id = ?
-      where c2.colId = ?
-    ''', (colRef, colId)).fetchone()[0]
+      select c.id from _grist_Tables_column c
+      join _grist_Tables t on t.id = c.parentId and t.tableId = ?
+      where c.colId = ?
+    ''', (tableId, colId)).fetchone()
 
-    self.cache[f'_siblingRef_{colRef}_{colId}'] = ref
+    if not ref:
+      raise Exception(f'No such column: {tableId}.{colId}')
 
-    return ref
+    self.schema_cache[f'_colRef_{tableId}_{colId}'] = ref[0]
+
+    return ref[0]
 
 
   @measure
   def summaries(self):
 
-    if self.cache.get('_summaries'):
-      return self.cache['_summaries']
+    if self.schema_cache.get('_summaries'):
+      return self.schema_cache['_summaries']
 
     tables = self.query('''
       SELECT t.tableId, s.tableId
@@ -179,7 +178,7 @@ class Database(SqlDatabase):
       result.append(Summary(tableId, sourceId, [x[0] for x in cols]))
 
 
-    self.cache['_summaries'] = result
+    self.schema_cache['_summaries'] = result
     return result
 
 
@@ -346,9 +345,6 @@ def migrate(file):
   try:
     cursor = conn.cursor()
     cursor.execute("begin")
-
-    # Grist doesn't have id columns, need to add them manually.
-
 
     # Read each column and encode all list to JSON arrays
     tables = cursor.execute("SELECT id, tableId FROM _grist_Tables").fetchall()
