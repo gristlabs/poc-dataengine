@@ -1,7 +1,7 @@
 import unittest
 
 from database import Database
-from engine import Engine
+from eng import Engine
 
 class LookupListTests(unittest.TestCase):
   def test_lookup_list_columns(self):

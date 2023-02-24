@@ -1,7 +1,7 @@
 import unittest
 
 from database import Database
-from engine import Engine
+from eng import Engine
 
 class RefTests(unittest.TestCase):
   def test_refcolumns(self):

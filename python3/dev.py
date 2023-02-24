@@ -7,7 +7,7 @@ from database import Database, migrate
 import sys
 import shutil
 
-from engine import Engine
+from eng import Engine
 
 def main(file):
   # Work on a copy of this file

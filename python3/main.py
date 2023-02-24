@@ -2,7 +2,7 @@ import os
 from database import Database
 import sys
 
-from engine import Engine
+from eng import Engine
 
 def main(file):
   with Database(file, True) as db:

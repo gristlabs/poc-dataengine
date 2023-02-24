@@ -2,7 +2,7 @@ import unittest
 from common import print_times
 
 from database import Database
-from engine import Engine
+from eng import Engine
 
 class SummariesTest(unittest.TestCase):
   def test_summary_table(self):
