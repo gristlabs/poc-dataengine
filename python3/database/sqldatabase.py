@@ -14,7 +14,6 @@ class SqlDatabase:
   def __init__(self, filename = ':memory:', overwrite = False):
     self.filename = filename
     self.cursor = None
-    print(f'Using file {filename} for database')
     if overwrite and filename != ':memory:':
       os.unlink(filename) if os.path.exists(filename) else None
       clear_db_state(filename) if os.path.exists(filename) else None

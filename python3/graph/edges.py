@@ -54,8 +54,9 @@ def relation_join(db: Database, rel, multi: Set[int], root: Edge, depth=2):
   if rel == 'n':
     return f'CROSS JOIN {db.tableId(root.lColumn)} as Tn'
   else:
+    # If this is a short expression (col, id), convert it to a long one (result, col_to_filter, filter)
     if len(rel) == 2:
-      rel = (rel[0], 0, rel[1])
+      rel = (rel[0], 0, rel[1]) # 0 means id column in the same table
 
     tableId = db.tableId(rel[0] if rel[0] != 0 else rel[1])
     resultCol = 'id' if rel[0] == 0 else db.colId(rel[0])

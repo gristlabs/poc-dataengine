@@ -91,24 +91,40 @@ class Database(SqlDatabase):
 
 
   @measure
+  def idColRef(self, colRef: int) -> int:
+    '''
+    Returns the id of the column that is the primary key for the table (this is negative tableRef)
+    '''
+    if colRef <= 0:
+      return colRef
+    id = self.schema_cache.get(('idColRef', colRef))
+    if id:
+      return id
+    
+    id = 0 - self.tableRef(self.tableId(colRef))
+
+    self.schema_cache[('idColRef', colRef)] = id
+
+    return id
+  
+
+  @measure
   def colId(self, colRef: int) -> str:
     if colRef <= 0:
       return 'id'
-    try:
-      id = self.schema_cache.get(('colId', colRef))
-      if id:
-        return id
-      
-      id = self.query(f'''
-        select colId from _grist_Tables_column c
-        where c.id = ?
-      ''', (colRef,)).fetchone()[0]
-
-      self.schema_cache[('colId', colRef)] = id
-
+    id = self.schema_cache.get(('colId', colRef))
+    if id:
       return id
-    except:
-      raise
+    
+    id = self.query(f'''
+      select colId from _grist_Tables_column c
+      where c.id = ?
+    ''', (colRef,)).fetchone()[0]
+
+    self.schema_cache[('colId', colRef)] = id
+
+    return id
+
 
   @measure
   def tableId(self, colRef: int) -> str:

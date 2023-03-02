@@ -40,6 +40,12 @@ class Scope:
       context[tableId] = UserTable(tableId, self)
 
   @measure
+  def is_dirty(self, colRef: int, rowId: int):
+    # Make sure that this cell is not in the recalc table
+    has = self.db.query("SELECT 1 FROM recalc WHERE colRef = ? AND rowId = ?", (colRef, rowId)).fetchone()
+    return bool(has)
+
+  @measure
   def evaluate(self, node: Node, formula: str):
 
     db = self.db
@@ -239,7 +245,7 @@ class Rec:
     self.scope = scope
     self.tableId = tableId
     self.rowId = rowId
-    self.relation: Cell | str | None = relation
+    self.relation = relation
     self.id = rowId
 
   @measure
@@ -247,6 +253,7 @@ class Rec:
     db = self.scope.db
 
     fieldRef = db.colRef(self.tableId, fieldId)
+
     # First check if scope even knows about this requirement, that we need a column from a current row.
     left_rel = self.scope.rowId if isinstance(self.relation, int) else 'n'
 
@@ -254,11 +261,11 @@ class Rec:
       self.scope.colRef, left_rel,
       fieldRef, self.relation)
 
-    if left_rel == 'n' and not has_edge(self.scope.db, edge):
-      raise UnresolvedCellError(edge)
-    
     add_edge(self.scope.db, edge)
-    
+
+    if self.scope.is_dirty(fieldRef, self.id):
+      raise OrderCellError(edge)
+
     # We have this data, so we can get it from the scope using current row value.
     value = db.resolve_raw(self.tableId, fieldId, self.rowId)
 
@@ -292,7 +299,7 @@ class Rec:
     
     return value
 
-class UnresolvedCellError(Exception):
+class OrderCellError(Exception):
   __slots__ = ('edge')
 
   def __init__(self, edge: Edge):
@@ -306,7 +313,7 @@ class RecList:
     self.scope = scope
     self.tableId = tableId
     self.rowId = rowId
-    self.relation: Cell | str | None = relation
+    self.relation = relation
     self._value = None
 
   def __getattr__(self, name: str) -> Any:

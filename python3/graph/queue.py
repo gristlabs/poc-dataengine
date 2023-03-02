@@ -6,6 +6,9 @@ from .edges import get_edges, relation_filter, relation_join
 
 @measure
 def queue_view(db: Database):
+  '''
+  Generate a list of cells in recalc that don't have their dependencies in recalc.
+  '''
   # Get all edges that we have in database
   edges = get_edges(db)
 

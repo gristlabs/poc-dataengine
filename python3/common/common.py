@@ -4,7 +4,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, TypedDict
 
 DEBUG = False
-STATS = False
+STATS = True
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')
@@ -122,3 +122,10 @@ class Mem:
   def remove(self, name: Any):
     if name in self.cache:
       del self.cache[name]
+
+
+def start():
+  started_at = time.time()
+  def format(arg=None) -> float:
+    return time.time() - started_at
+  return format

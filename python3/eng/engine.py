@@ -6,7 +6,7 @@ from common import Cell, Edge, Node, measure
 from database import Database
 from graph import add_edge, generate_views
 from common import replace_dollar_attrs
-from .scope import Scope, UnresolvedCellError
+from .scope import Scope, OrderCellError
 
 class Engine:
   def __init__(self, db):
@@ -208,8 +208,7 @@ class Engine:
     assert formula
     try:
       return self.scope.evaluate(node, formula)
-    except UnresolvedCellError as e:
-      add_edge(self.db, e.edge)
+    except OrderCellError as e:
       return "retry"
 
 
