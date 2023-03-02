@@ -3,7 +3,7 @@ from common import print_times
 from database import Database
 from eng import Engine
 
-count = 100_000
+count = 10_000
 
 def main(file):
   with Database(file, True) as db:
@@ -20,8 +20,9 @@ def main(file):
       def add():
         # Generate many orders
         for i in range(count):
+          print(i) if i % 1000 == 0 else None
           # Applying action directly doesn't trigger recalculation
-          en.AddRecord(['AddRecord', 'Orders', None, {'Price': i % 100}])
+          en.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
       
       db.tran(add)
 
@@ -31,10 +32,13 @@ def main(file):
       start = time.time()
 
       # And now recalculate
-      en.recalculate()
+      # en.recalculate()
 
       # Stop measuring time
       end = time.time()
+
+      en.AddRecord(['AddRecord', 'Orders', None, {'Price': 999999}])
+
 
       # Print the time
       print("Time: %fs %ims" % (end - start, (end - start) * 1000))

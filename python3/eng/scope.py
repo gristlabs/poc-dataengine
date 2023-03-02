@@ -41,6 +41,7 @@ class Scope:
 
   @measure
   def evaluate(self, node: Node, formula: str):
+
     db = self.db
     self.node = node
     self.colRef = node.colRef
@@ -63,6 +64,7 @@ class Scope:
     # Evaluate the formula
 
     code_obj = self.compile(formula)
+
     result = self.run_formula(code_obj)
 
     # If result is a rec, return its id

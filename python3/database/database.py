@@ -159,7 +159,7 @@ class Database(SqlDatabase):
   @measure
   def summaries(self):
 
-    if self.schema_cache.get('_summaries'):
+    if self.schema_cache.get('_summaries', None) != None:
       return self.schema_cache['_summaries']
 
     tables = self.query('''
@@ -190,7 +190,7 @@ class Database(SqlDatabase):
       if len(action) == 2:
         return
       # Add any other columns from the dict in action[2]
-      for colId, colInfo in action[2].items():
+      for [colId, colInfo] in action[2]:
         self.AddColumn(['AddColumn', tableId, colId, colInfo])
     self.tran(invoke)
     self.clear_cache()
@@ -344,6 +344,15 @@ def migrate(file):
   conn = sqlite3.connect(file)
   try:
     cursor = conn.cursor()
+
+    try:
+      # If this database is already migrated, we can skip
+      cursor.execute("select * from graph")
+      cursor.close()
+      return
+    except sqlite3.OperationalError:
+      pass
+
     cursor.execute("begin")
 
     # Read each column and encode all list to JSON arrays
@@ -367,4 +376,3 @@ def migrate(file):
     raise
   finally:
     conn.close()
-  conn.close()

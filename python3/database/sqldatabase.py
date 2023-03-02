@@ -3,6 +3,13 @@ import os
 from typing import Any
 from common import DEBUG, measure
 
+
+def clear_db_state(filename):
+  os.unlink(filename + "-shm") if os.path.exists(filename + "-shm") else None
+  os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
+  os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
+
+
 class SqlDatabase:
   def __init__(self, filename = ':memory:', overwrite = False):
     self.filename = filename
@@ -10,9 +17,7 @@ class SqlDatabase:
     print(f'Using file {filename} for database')
     if overwrite and filename != ':memory:':
       os.unlink(filename) if os.path.exists(filename) else None
-      os.unlink(filename + "-shm") if os.path.exists(filename + "-shm") else None
-      os.unlink(filename + "-wal") if os.path.exists(filename + "-wal") else None
-      os.unlink(filename + "-journal") if os.path.exists(filename + "-journal") else None
+      clear_db_state(filename) if os.path.exists(filename) else None
     
     self.schema_cache = dict() # schema cache, cleared after every schema action
 
@@ -42,6 +47,15 @@ class SqlDatabase:
         print(error)
       raise error
 
+  @measure
+  def all(self, sql, arg=None):
+    try:
+      runner = self.cursor if self.cursor else self._sql
+      return runner.execute(sql, arg).fetchall() if arg else runner.execute(sql).fetchall()
+    except BaseException as error:
+      if DEBUG:
+        print("Error in query: " + sql)
+      raise error
 
   @measure
   def query(self, sql, arg=None):

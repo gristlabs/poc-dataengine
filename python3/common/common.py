@@ -81,6 +81,10 @@ def measure(func):
   return wrapper
 
 
+def clear_times():
+  global current
+  current = Frame('root', None)
+
 def print_times(frames= None, indent: int = 0):
   frames = list(current.kids.values()) if frames is None else frames
   for frame in sorted(frames, key=lambda x: x.total, reverse=True):

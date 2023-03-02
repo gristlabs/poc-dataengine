@@ -1,6 +1,7 @@
 
 import json
 from common import Edge, measure
+from common.common import STATS
 from database import Database
 from .queue import queue_view
 from .invalidate import invalidated_view
@@ -98,7 +99,8 @@ def has_edge(db: Database, e: Edge) -> bool:
 
 @measure
 def generate_views(db: Database):
-  print('Generating views...')
+  if STATS:
+    print('Generating views...') 
   invalidated_view(db)
   queue_view(db)
 

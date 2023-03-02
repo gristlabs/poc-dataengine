@@ -10,6 +10,8 @@ from .scope import Scope, UnresolvedCellError
 
 class Engine:
   def __init__(self, db):
+    if isinstance(db, str):
+      db = Database(db)
     self.db: Database = db
     self.readSchema()
     self.scope = Scope()
@@ -50,10 +52,12 @@ class Engine:
   def apply(self, action):
     # Test if this is list of actions not a single action
     if isinstance(action[0], list):
-      result_list = []
-      for a in action:
-        result_list.append(self.apply(a))
-      return result_list
+      def apply_many():
+        result_list = []
+        for a in action:
+          result_list.append(self.apply(a))
+        return result_list
+      return self.db.tran(apply_many)
     method = getattr(self, action[0]) if hasattr(self, action[0]) else None
     if not method:
       result = self.db.apply(action)
@@ -83,7 +87,7 @@ class Engine:
     while self.recalculateBatch():
       if "STATS" in os.environ or limit or True:
         length = self.db.query("select count(*) as cnt from recalc").fetchone()[0]
-        if length != 0:
+        if length > 100:
           print("Query length: {}".format(length))
         if limit:
           if last_size is None:
@@ -108,7 +112,8 @@ class Engine:
     if not nextCells:
       return False
 
-    print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
+    if self.loop > 10:
+      print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
 
     # Prepare scope with a schema we have
     self.prepareScope()
@@ -119,7 +124,7 @@ class Engine:
     # Update cells
     for cell in nextCells:
       self.loop += 1
-      if self.loop % 5000 == 0:
+      if self.loop % 5000 == 0 and self.loop > 10:
         print("Loop: {}".format(self.loop))
 
       result = self.execute_formula(cell)
@@ -182,11 +187,11 @@ class Engine:
 
   @measure
   def getNextCells(self):
-    result = self.db.query('''
-      select distinct colRef, rowId from queue
+    result = self.db.all('''
+      select colRef, rowId from queue
       limit 100000
     ''')
-    return [Node(x[0], x[1]) for x in result.fetchall()]
+    return [Node(x[0], x[1]) for x in result]
 
 
   @measure
