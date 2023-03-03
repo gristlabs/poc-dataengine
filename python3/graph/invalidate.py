@@ -7,6 +7,15 @@ from .edges import get_edges, relation_filter, relation_join
 
 
 def invalidated_view(db: Database):
+  '''
+  This creates a view (like stored procedure) of all cells that are invalidated by changes in the database.
+
+  Note about CROSS JOINS: We use CROSS JOIN instead of JOIN as we need to control the order of the tables in nested loops.
+  Normal JOINS are controlled by the optimizer and dynamic analysis of the data. But through tests it turns out that
+  sqlite is not very good at figuring out the proper order of the joins (??). So we use CROSS JOIN and control the order.
+  This is important as we want to start from tables with the least amount of rows (like changes or recalc).
+  '''
+
   # Get all edges that we have in database
   edges = get_edges(db)
 
@@ -16,10 +25,12 @@ def invalidated_view(db: Database):
               WHERE type like "RefList%"''').fetchall()
   multi = set(id for (id,) in list)
 
-  # Generate a graph for each column dependency
+  # The hard part is to create a queries that have relative dependencies.
   parts = [relativeEdges(db, edge, multi) for edge in edges]
-  # Now add direct and filter edges.
+  # Now the easy part. Add cell level dependencies (those that are not relative and are static - they don't
+  # need to be recomputed when a edge is changed)
   parts += directEdges()
+  # Now add filter edges from the graph.
   parts += filterEdges(db)
 
   # Create a graph for each table
@@ -49,6 +60,9 @@ def relativeEdges(db: Database, edge: Edge, multi: Set[int]):
 
 
 def directEdges():
+  '''
+  Direct edges are a cell level dependencies (Cell A depends on Cell B)
+  '''
   return [f'''
     SELECT
       g.lColumn AS lColumn,
@@ -60,6 +74,11 @@ def directEdges():
   ''']
 
 def filterEdges(db: Database):
+  '''
+  Filter edges are a cell level dependencies but they depend on the value of the cell.
+  For example CellA in row 2 depends on Column B in rows where ColumnB has a value 'filter'.
+  This is used by lookups.
+  '''
   nodes = db.query("select distinct lColumn, rColumn from filter_graph").fetchall()
   parts: List[str] = []
   for node in nodes:

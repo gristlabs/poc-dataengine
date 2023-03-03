@@ -50,7 +50,7 @@ from .edges import get_edges
 
 @measure
 def add_edge(db: Database, e: Edge):
-
+  # We need to recompute views only if the edge is relative or if it is a cell filter for a new column. 
   regenerate = False
   if e.lRow == 'n':
     # Relative edge added to graph as it is.
@@ -103,5 +103,3 @@ def generate_views(db: Database):
     print('Generating views...') 
   invalidated_view(db)
   queue_view(db)
-
-

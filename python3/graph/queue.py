@@ -7,7 +7,11 @@ from .edges import get_edges, relation_filter, relation_join
 @measure
 def queue_view(db: Database):
   '''
-  Generate a list of cells in recalc that don't have their dependencies in recalc.
+  This creates a view (like stored procedure) of all cells in recalc table that can be recomputed.
+  Cell can be recomputed if it doesn't have any dependencies in the recalc table, in other words, it won't
+  read a dirty cell (a cell that will be recomputed).
+
+  This is done by getting all cells from recalc table and then subtracting those that have some dependencies.
   '''
   # Get all edges that we have in database
   edges = get_edges(db)

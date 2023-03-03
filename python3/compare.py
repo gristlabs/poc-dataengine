@@ -128,9 +128,12 @@ def finland_test(en):
 
 old_time = finland_test(old)
 print(f"Old, Time: {old_time:.3f}s")
+# For the new one, we will run everything in a transaction.
 new.db.begin()
-new_time = finland_test(new)
+elapsed = start()
+finland_test(new)
 new.db.commit()
+new_time = elapsed()
 print(f"New, Time: {new_time:.3f}s")
 
 print(f'Old is {new_time / old_time:.2f} times faster than new one.')
