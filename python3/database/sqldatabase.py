@@ -19,6 +19,11 @@ class SqlDatabase:
       clear_db_state(filename) if os.path.exists(filename) else None
     
     self.schema_cache = dict() # schema cache, cleared after every schema action
+    self.open()
+
+  def execute(self, sql, args):
+    runner = self.cursor if self.cursor else self._sql
+    return runner.execute(sql, args)
 
   @measure
   def update(self, sql, arg: Any=None):
@@ -33,6 +38,9 @@ class SqlDatabase:
         print(sql)
         print(error)
       raise error
+
+  def commit(self):
+    self._sql.commit()
 
 
   @measure
@@ -197,14 +205,13 @@ class SqlDatabase:
       self._sql.execute('PRAGMA trusted_schema = OFF;')
 
   def open(self):
-    self._sql = sqlite3.connect(self.filename, cached_statements=0)
+    self._sql = sqlite3.connect(self.filename)
     self.prepare()
 
   def close(self):
     self._sql.close()
 
   def __enter__(self):
-    self.open()
     return self
 
   def __exit__(self, type, value, traceback):

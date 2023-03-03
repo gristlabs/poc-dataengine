@@ -4,7 +4,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, TypedDict
 
 DEBUG = False
-STATS = True
+STATS = False
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')
@@ -129,3 +129,21 @@ def start():
   def format(arg=None) -> float:
     return time.time() - started_at
   return format
+
+
+
+from collections import defaultdict
+_cache = defaultdict(dict)
+
+def cache(func):
+  def wrapper(*args, **kwargs):
+    this = args[0] if '.' in func.__qualname__ else func
+    key = (args, tuple(kwargs.items()))
+    if key not in _cache[this]:
+      _cache[this][key] = func(*args, **kwargs)
+    return _cache[this][key]
+  return wrapper
+
+
+def clear_self_cache(obj):
+  _cache.pop(obj, None)

@@ -41,7 +41,6 @@ class Scope:
 
   @measure
   def is_dirty(self, colRef: int, rowId: int):
-    # Make sure that this cell is not in the recalc table
     has = self.db.query("SELECT 1 FROM recalc WHERE colRef = ? AND rowId = ?", (colRef, rowId)).fetchone()
     return bool(has)
 
@@ -267,7 +266,7 @@ class Rec:
       raise OrderCellError(edge)
 
     # We have this data, so we can get it from the scope using current row value.
-    value = db.resolve_raw(self.tableId, fieldId, self.rowId)
+    value = db.resolve(self.tableId, fieldId, self.rowId)
 
     # Most of the time we will return just the value, but sometimes we need to create a dynamic
     # type, for example for reference columns

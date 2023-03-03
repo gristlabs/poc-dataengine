@@ -104,6 +104,8 @@ class Engine:
 
 
   def recalculateBatchTran(self):
+    print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
+  
     # Invalidate all cells
     self.invalidate()
 
@@ -111,9 +113,6 @@ class Engine:
     nextCells = self.getNextCells()
     if not nextCells:
       return False
-
-    if self.loop > 10:
-      print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
 
     # Prepare scope with a schema we have
     self.prepareScope()
@@ -125,8 +124,7 @@ class Engine:
     for cell in nextCells:
       self.loop += 1
       if self.loop % 5000 == 0 and self.loop > 10:
-        print("Loop: {}".format(self.loop))
-
+        print("Cell loop: {}".format(self.loop))
       result = self.execute_formula(cell)
       if result == "retry":
         break
@@ -189,7 +187,7 @@ class Engine:
   def getNextCells(self):
     result = self.db.all('''
       select colRef, rowId from queue
-      limit 100000
+      limit (2000000) -- Around 30MB of data (2big ints)
     ''')
     return [Node(x[0], x[1]) for x in result]
 

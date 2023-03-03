@@ -39,13 +39,9 @@ class Database(SqlDatabase):
     self.schema_cache = dict()
 
 
-  @measure
-  def resolve(self, cell: Cell):
-    return self.resolve_raw(cell.tableId, cell.colId, cell.rowId)
-
 
   @measure
-  def resolve_raw(self, tableId, colId, rowId) -> Any:
+  def resolve(self, tableId, colId, rowId) -> Any:
     value = self.query(f"select `{colId}` from `{tableId}` where id = ?", (rowId,)).fetchone()
     if value is None:
       return value

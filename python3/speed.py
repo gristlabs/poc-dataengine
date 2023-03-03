@@ -3,7 +3,7 @@ from common import print_times
 from database import Database
 from eng import Engine
 
-count = 10_000
+count = 100_000
 
 def main(file):
   with Database(file, True) as db:
@@ -29,6 +29,7 @@ def main(file):
       print(f'Added {count} records')
       
       # Start measuring time
+      print("Start....")
       start = time.time()
 
       # And now recalculate
@@ -38,7 +39,6 @@ def main(file):
       end = time.time()
 
       en.AddRecord(['AddRecord', 'Orders', None, {'Price': 999999}])
-
 
       # Print the time
       print("Time: %fs %ims" % (end - start, (end - start) * 1000))
