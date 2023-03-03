@@ -8,6 +8,14 @@ from graph import add_edge, generate_views
 from common import replace_dollar_attrs
 from .scope import Scope, OrderCellError
 
+'''
+The main part of the engine. After applying action to the database, the engine will
+generate a list of cells that need to be recalculated. This list is stored in the recalc
+table. Then, it goes through the list and calculates the value of each cell.
+
+Some database methods are overridden to provide a different behavior. For example, 
+'''
+
 class Engine:
   def __init__(self, db):
     if isinstance(db, str):
@@ -104,7 +112,7 @@ class Engine:
 
 
   def recalculateBatchTran(self):
-    print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
+    # print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
   
     # Invalidate all cells
     self.invalidate()
@@ -123,8 +131,8 @@ class Engine:
     # Update cells
     for cell in nextCells:
       self.loop += 1
-      if self.loop % 5000 == 0 and self.loop > 10:
-        print("Cell loop: {}".format(self.loop))
+      # if self.loop % 5000 == 0 and self.loop > 10:
+      #   print("Cell loop: {}".format(self.loop))
       result = self.execute_formula(cell)
       if result == "retry":
         break
@@ -184,10 +192,10 @@ class Engine:
   
 
   @measure
-  def getNextCells(self):
-    result = self.db.all('''
+  def getNextCells(self, count=1_000_000):
+    result = self.db.all(f'''
       select colRef, rowId from queue
-      limit (2000000) -- Around 30MB of data (2big ints)
+      limit ({count})
     ''')
     return [Node(x[0], x[1]) for x in result]
 
@@ -265,15 +273,6 @@ class Engine:
     def inTran():
       self.readSchema()
       self.db.update('DELETE FROM recalc')
-      # Clear every formula column
-      for table in self.tables.keys():
-        for key in self.tables[table].keys():
-          if key != "_id" and self.tables[table][key].get("isFormula", False):
-            self.db.update(f'''
-              UPDATE {table}
-              SET `{key}` = NULL
-            ''')
-
       # Add every formula column to the recalc table
       for table in self.tables.keys():
         tableRef = self.tables[table]['_id']

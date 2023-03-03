@@ -5,10 +5,11 @@ from common import DEBUG, Cell, Summary, decode, measure
 from .sqldatabase import SqlDatabase
 
 
+'''
+Database part of the engine. Can apply doc actions but doesn't do the recalculation part.
+Keeps track of cells that have changed.
+'''
 class Database(SqlDatabase):
-  '''
-  Database part of the engine. Can apply doc actions but doesn't do the recalculation part.
-  '''
   def __init__(self, filename = ':memory:', overwrite = False):
     super().__init__(filename, overwrite)
 

@@ -45,8 +45,18 @@ class SqlDatabase:
         print(error)
       raise error
 
+
   def commit(self):
-    self._sql.commit()
+    if self.cursor:
+      self.cursor.execute("commit")
+      self.cursor = None
+    else:
+      self._sql.commit()
+
+
+  def begin(self):
+    self.cursor = self._sql.cursor()
+    self.cursor.execute("begin")
 
 
   @measure
@@ -172,9 +182,22 @@ class SqlDatabase:
       )
     ''')
 
+
     self._sql.execute('''
       CREATE INDEX IF NOT EXISTS graph_2 ON filter_graph (
         lColumn, rColumn
+      )
+    ''')
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_3 ON cell_graph (
+        rColumn, rRow
+      )
+    ''')
+
+    self._sql.execute('''
+      CREATE INDEX IF NOT EXISTS graph_4 ON filter_graph (
+        rColumn
       )
     ''')
 

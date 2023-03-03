@@ -57,10 +57,10 @@ def filter_edges(db: Database):
       SELECT
         rl.colRef, rl.rowId
       FROM recalc as rr
-      JOIN filter_graph g on g.rColumn = rr.colRef
-      JOIN recalc as rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
-      JOIN {db.tableId(node[0])} as T1 on T1.id = rr.rowId
-      JOIN {db.tableId(node[1])} as T2 on T2.{db.colId(node[1])} = g.filter
+      CROSS JOIN filter_graph g on g.rColumn = rr.colRef
+      CROSS JOIN recalc as rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
+      CROSS JOIN {db.tableId(node[0])} as T1 on T1.id = rr.rowId
+      CROSS JOIN {db.tableId(node[1])} as T2 on T2.{db.colId(node[1])} = g.filter
     ''')
   return parts
 
@@ -73,9 +73,9 @@ def relative_edge(db: Database, edge: Edge, multi: Set[int]):
     SELECT
       rl.colRef, rl.rowId
     FROM recalc rr
-    JOIN {db.tableId(edge.rColumn)} as T1 on rr.rowId = T1.id and rr.colRef = {edge.rColumn}
+    CROSS JOIN {db.tableId(edge.rColumn)} as T1 on rr.rowId = T1.id and rr.colRef = {edge.rColumn}
     {join}
-    JOIN recalc rl ON Tn.id = rl.rowId AND rl.colRef = {edge.lColumn}
+    CROSS JOIN recalc rl ON Tn.id = rl.rowId AND rl.colRef = {edge.lColumn}
     WHERE
       {where}
   '''

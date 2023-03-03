@@ -34,7 +34,7 @@ def get_old():
   return eng
 
 
-def load_old(file):
+def load_old(file, calculate = True):
   start = time.time()
   sql = sqlite3.connect(file)
   sql.row_factory = sqlite3.Row
@@ -57,16 +57,17 @@ def load_old(file):
   geng.load_meta_tables(_grist_Tables, _grist_Tables_columns)
   for table in _grist_Tables.columns['tableId']:
     geng.load_table(read_table(table))
-  geng.load_done()
-  print("Old, Time: %fs %ims" % (time.time() - start, (time.time() - start) * 1000))
+  if calculate:
+    geng.load_done()
   sql.close()
  
   return geng
 
 
-def load_new(file):
-  start = time.time()
-  # Work on a copy of this file
+def load(file):
+  return n.Engine(database.Database(file, False))
+
+def load_new(file, calculate = True):
   file = os.path.abspath(file)
   copy = file + ".test.grist"
   os.unlink(copy) if os.path.exists(copy) else None
@@ -77,8 +78,8 @@ def load_new(file):
   db = database.Database(file, False)
   db.open() # Ignore closing it for now.
   en = n.Engine(db)
-  en.apply(['Calculate'])
-  print("New, Time: %fs %ims" % (time.time() - start, (time.time() - start) * 1000))
+  if calculate:
+    en.apply(['Calculate'])
   return en
 
     
