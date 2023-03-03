@@ -1,3 +1,9 @@
+'''
+Basic database abstraction layer for sqlite3. This also creates a structure or the new engine
+and is able to migrate old database formats to the new one (mainly converting blobs to json).
+'''
+
+
 import sqlite3
 import os
 from typing import Any

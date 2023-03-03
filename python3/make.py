@@ -1,3 +1,7 @@
+'''
+Functions to create a new or old engine and load a database into it.
+'''
+
 import os
 import sys
 import sys
@@ -71,7 +75,7 @@ def load_new(file):
   file = copy
   migrate(file)
   db = database.Database(file, False)
-  db.open() # Ignore closing it
+  db.open() # Ignore closing it for now.
   en = n.Engine(db)
   en.apply(['Calculate'])
   print("New, Time: %fs %ims" % (time.time() - start, (time.time() - start) * 1000))

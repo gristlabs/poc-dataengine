@@ -6,6 +6,9 @@ from .sqldatabase import SqlDatabase
 
 
 class Database(SqlDatabase):
+  '''
+  Database part of the engine. Can apply doc actions but doesn't do the recalculation part.
+  '''
   def __init__(self, filename = ':memory:', overwrite = False):
     super().__init__(filename, overwrite)
 
@@ -15,10 +18,6 @@ class Database(SqlDatabase):
     except BaseException as error:
       if DEBUG:
         print("Ignoring error: " + str(error))
-
-  def changes(self):
-    result = self.query("SELECT tableId, colId, rowId FROM `changes`")
-    return [Cell(x[0], x[1], x[2]) for x in result.fetchall()]
 
 
   def clear(self):
@@ -36,8 +35,10 @@ class Database(SqlDatabase):
 
 
   def clear_cache(self):
+    '''
+    Clear the schema cache. This is called after every schema action.
+    '''
     self.schema_cache = dict()
-
 
 
   @measure
@@ -66,10 +67,10 @@ class Database(SqlDatabase):
     value = self.schema_cache.get('_tables')
     if value:
       return value
-    value = self.query('''
+    value = self.all('''
       SELECT id, tableId FROM _grist_Tables
     ''')
-    value = {x[0]: x[1] for x in value.fetchall()}
+    value = {x[0]: x[1] for x in value}
     self.schema_cache['_tables'] = value
     return value
   
@@ -89,7 +90,7 @@ class Database(SqlDatabase):
   @measure
   def idColRef(self, colRef: int) -> int:
     '''
-    Returns the id of the column that is the primary key for the table (this is negative tableRef)
+    Returns the id of the column that is the primary key for the table (identified by colRef)
     '''
     if colRef <= 0:
       return colRef
@@ -97,7 +98,7 @@ class Database(SqlDatabase):
     if id:
       return id
     
-    id = 0 - self.tableRef(self.tableId(colRef))
+    id = -self.tableRef(self.tableId(colRef))
 
     self.schema_cache[('idColRef', colRef)] = id
 
@@ -353,6 +354,9 @@ def convert(val):
 
 
 def migrate(file):
+  '''
+  Migrate a file to the new format. Mainly convert blobs to json arrays, and add all missing indexes.
+  '''
   conn = sqlite3.connect(file)
   try:
     cursor = conn.cursor()
