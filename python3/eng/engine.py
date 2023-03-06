@@ -180,7 +180,7 @@ class Engine:
   
 
   @measure
-  def getNextCells(self, count=1_000_000):
+  def getNextCells(self, count=1):
     result = self.db.all(f'''
       select colRef, rowId from queue
       limit ({count})
@@ -201,8 +201,10 @@ class Engine:
     assert type(formula) == str, "Formula is not a string: {}".format(formula)
     assert formula
     try:
+      # print(f'Calculating {self.db.tableId(node.colRef)}.{self.db.colId(node.colRef)} {node.rowId}')
       return self.scope.evaluate(node, formula)
     except OrderCellError as e:
+      # print(f'Waiting for a cell {self.db.tableId(e.edge.rColumn)}.{self.db.colId(e.edge.rColumn)} {e.edge.rRow}')
       return "retry"
 
 

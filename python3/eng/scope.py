@@ -263,7 +263,7 @@ class Rec:
       fieldRef, self.relation)
 
     add_edge(self.scope.db, edge)
-    
+
     if self.scope.is_dirty(fieldRef, self.id):
       raise OrderCellError(edge)
 

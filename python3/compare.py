@@ -94,33 +94,6 @@ print(f'Old is {new / old:.2f} times faster than new one.')
 
 ################################################################################
 
-
-print("### Recalculate 10k rows with a previous formula")
-
-count = 1_000
-def parent_test(en):
-  en.apply([
-      ['AddTable', 'Orders', []],
-      ['AddColumn', 'Orders', 'Value', {'type': 'Int' }],
-      ['AddColumn', 'Orders', 'Previous', {'type': 'Ref:Orders', 'formula': 'Orders.lookupOne(id=($id - 1))', 'isFormula': True}],
-      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Value + ($Previous.Total if $id > 1 else 0)', 'isFormula': True}],
-    ])
-  elapsed = start()
-  actions = ['BulkAddRecord', 'Orders', [None] * count, {'Value': [1] * count}]
-  en.apply(actions)
-  # Now update the first one
-  en.apply(['UpdateRecord', 'Orders', 1, {'Value': 100}])
-  return elapsed()
-  
-old = parent_test(get_old())
-print(f"Old, Time: {new:.3f}s")
-new = parent_test(get_new())
-print(f"New, Time: {new:.3f}s")
-
-print(f'Old is {new / old:.2f} times faster than new one.')
-
-################################################################################
-
 print("### Recalculate all formulas in a big file")
 
 # Recalculate a big Grist File.
@@ -178,6 +151,34 @@ new_time = elapsed()
 print(f"New, Time: {new_time:.3f}s")
 
 print(f'Old is {new_time / old_time:.2f} times faster than new one.')
+
+################################################################################
+
+print("### Recalculate 5k rows with a previous formula")
+
+count = 5_000
+def parent_test(en):
+  en.apply([
+      ['AddTable', 'Orders', []],
+      ['AddColumn', 'Orders', 'Value', {'type': 'Int' }],
+      ['AddColumn', 'Orders', 'Previous', {'type': 'Ref:Orders', 'formula': 'Orders.lookupOne(id=($id - 1))', 'isFormula': True}],
+      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Value + ($Previous.Total if $id > 1 else 0)', 'isFormula': True}],
+    ])
+  elapsed = start()
+  actions = ['BulkAddRecord', 'Orders', [None] * count, {'Value': [1] * count}]
+  en.apply(actions)
+  # Now update the first one
+  en.apply(['UpdateRecord', 'Orders', 1, {'Value': 100}])
+  return elapsed()
+  
+old = parent_test(get_old())
+print(f"Old, Time: {new:.3f}s")
+new = parent_test(get_new())
+print(f"New, Time: {new:.3f}s")
+
+print(f'Old is {new / old:.2f} times faster than new one.')
+
+################################################################################
 
 
 print('Finished')

@@ -224,6 +224,38 @@ class SqlDatabase:
       join _grist_Tables as lt on lt.id = l.parentId
     ''')
 
+    self._sql.executescript('''
+    CREATE UNIQUE INDEX IF NOT EXISTS "cell_graph_l" ON "cell_graph" (
+      "lColumn",
+      "lRow",
+      "rColumn",
+      "rRow"
+    );
+    CREATE INDEX IF NOT EXISTS "formulas" ON "_grist_Tables_column" (
+      "parentId",
+      "formula",
+      "isFormula"
+    );
+    CREATE INDEX IF NOT EXISTS "tableId" ON "_grist_Tables" (
+      "tableId"
+    );
+    CREATE INDEX IF NOT EXISTS "filter_1" ON "filter_graph" (
+      "lColumn",
+      "lRow",
+      "rColumn",
+      "filter"
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS "colId" ON "_grist_Tables_column" (
+      "colId",
+      "parentId"
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS "graph_n" ON "graph" (
+      "rRow",
+      "lColumn",
+      "rColumn"
+    );
+    ''')
+
 
   def _configure(self):
     self._sql.isolation_level = None

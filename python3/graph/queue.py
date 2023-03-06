@@ -30,9 +30,9 @@ def queue_view(db: Database):
   parts += direct_edges()
   parts += filter_edges(db)
 
-  sql = "\n UNION ALL \n".join(parts)
+  sql = "\n AND \n".join(parts)
 
-  sql = f'''select colRef, rowId from recalc except select colRef, rowId from ({sql}) r'''
+  sql = f'''select colRef, rowId from recalc rl where ({sql})'''
 
   # Insert the graph into the database
   db.update(f'DROP VIEW IF EXISTS queue')
@@ -44,11 +44,14 @@ def queue_view(db: Database):
 
 def direct_edges():
   sql = f'''
-    SELECT
-      rl.colRef, rl.rowId
-    FROM recalc rr
-    CROSS JOIN cell_graph as g on rr.colRef = g.rColumn and rr.rowId = g.rRow
-    CROSS JOIN recalc rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
+    NOT EXISTS (
+      SELECT
+        rl.colRef, rl.rowId
+      FROM cell_graph as g
+      CROSS JOIN recalc rr on
+        rr.colRef = g.rColumn and rr.rowId = g.rRow and
+        rl.colRef = g.lColumn and rl.rowId = g.lRow
+    )
   '''
   return [sql]
 
@@ -58,13 +61,14 @@ def filter_edges(db: Database):
   parts: List[str] = []
   for node in nodes:
     parts.append(f'''
+    NOT EXISTS (
       SELECT
         rl.colRef, rl.rowId
-      FROM recalc as rr
-      CROSS JOIN filter_graph g on g.rColumn = rr.colRef
-      CROSS JOIN recalc as rl on rl.colRef = g.lColumn and rl.rowId = g.lRow
-      CROSS JOIN {db.tableId(node[0])} as T1 on T1.id = rr.rowId
+      FROM filter_graph g
       CROSS JOIN {db.tableId(node[1])} as T2 on T2.{db.colId(node[1])} = g.filter
+      CROSS JOIN recalc rr on T2.id = rr.rowId and rr.colRef = g.rColumn
+      WHERE rl.colRef = g.lColumn and rl.rowId = g.lRow
+    )
     ''')
   return parts
 
@@ -74,14 +78,17 @@ def relative_edge(db: Database, edge: Edge, multi: Set[int]):
   where = relation_filter(db, edge.rRow, multi, edge, 2, 'id')
 
   sql = f'''
+    NOT EXISTS (
     SELECT
       rl.colRef, rl.rowId
     FROM recalc rr
     CROSS JOIN {db.tableId(edge.rColumn)} as T1 on rr.rowId = T1.id and rr.colRef = {edge.rColumn}
     {join}
-    CROSS JOIN recalc rl ON Tn.id = rl.rowId AND rl.colRef = {edge.lColumn}
     WHERE
+      Tn.id = rl.rowId AND rl.colRef = {edge.lColumn}
+      AND
       {where}
+    )
   '''
 
   return sql
