@@ -22,8 +22,8 @@ import eng.engine as n
 from useractions import from_repr
 
 
-def get_new():
-  db = database.Database()
+def get_new(file = ":memory:"):
+  db = database.Database(file)
   db.open()
   return n.Engine(db)
 
@@ -69,7 +69,8 @@ def load(file):
 
 def load_new(file, calculate = True):
   file = os.path.abspath(file)
-  copy = file + ".test.grist"
+  random = str(time.time())
+  copy = file + f".{random}.grist"
   os.unlink(copy) if os.path.exists(copy) else None
   clear_db_state(copy) if os.path.exists(copy) else None
   shutil.copy(file, copy)

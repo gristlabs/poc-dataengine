@@ -89,21 +89,9 @@ class Engine:
 
   @measure
   def recalculate(self, limit=None):
-    last_size = None
     self.loop = 0
-    read = 0
     while self.recalculateBatch():
-      if "STATS" in os.environ or limit or True:
-        length = self.db.query("select count(*) as cnt from recalc").fetchone()[0]
-        if length > 100:
-          print("Query length: {}".format(length))
-        if limit:
-          if last_size is None:
-            last_size = length
-            continue
-          read += last_size - length
-          if read >= limit:
-            break
+      pass
 
 
   @measure
@@ -228,6 +216,25 @@ class Engine:
       if colId != "_id" and colInfo.get("isFormula", False):
         add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
 
+
+  def BulkAddRecord(self, action):
+    tableId = action[1]
+    rowIds = action[2]
+    result = []
+    for idx, rowId in enumerate(rowIds):
+      record = dict()
+      for key in action[3].keys():
+        record[key] = action[3][key][idx]
+      result.append(self.db.apply(['AddRecord', tableId, rowId, record]))
+    
+    self.db.updateMany(f'''
+      INSERT OR IGNORE INTO recalc (colRef, rowId)
+      SELECT c.id, ?
+      FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
+      AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
+    ''', [(rowId, tableId) for rowId in result])
+    return result
+  
 
   def AddRecord(self, action):
     rowId = self.db.apply(action)

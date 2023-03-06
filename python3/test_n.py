@@ -12,7 +12,7 @@ class BasicTest(unittest.TestCase):
         en.apply(["AddColumn", "Orders", "Price", {}])
         en.apply(["AddColumn", "Orders", "Count", {}])
         en.apply(["AddColumn", "Orders", "Total", {"formula": "rec.Price * rec.Count", "isFormula": True}])
-        en.apply(["AddRecord", "Orders", None, {"Price": 10, "Count": 2}])
+        en.apply(["BulkAddRecord", "Orders", [None], {"Price": [10], "Count": [2]}])
         self.assertEqual(db.query("select Total from Orders").fetchone()[0], 20)
         en.apply(["UpdateRecord", "Orders", 1, {"Count": 6, "Price": 5}])
         self.assertEqual(db.query("select Total from Orders").fetchone()[0], 30)

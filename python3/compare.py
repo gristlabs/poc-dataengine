@@ -41,13 +41,27 @@ print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 ################################################################################
 
-print("### Adding records with 2 formulas with identity relation test 30k rows")
+print("### Adding records with 2 formulas with identity relation test 30k rows, using BulkAddRecord")
+
+def bulk_test(en):
+  en.apply([
+      ['AddTable', 'Orders', []],
+      ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
+      ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
+      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
+    ])
+  elapsed = start()
+
+  price = [i % 100 for i in range(count)]
+  actions = ['BulkAddRecord', 'Orders', [None] * count, {'Price': price}]
+  en.apply(actions)
+  return elapsed()
 
 count = 30_000
-old_time = simple_test(get_old())
+old_time = bulk_test(get_old())
 print(f"Old, Time: {old_time:.3f}s")
 
-new_time = simple_test(get_new())
+new_time = bulk_test(get_new())
 print(f"New, Time: {new_time:.3f}s")
 print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
@@ -76,6 +90,33 @@ def ref_test(en, msg=""):
   
 old = ref_test(get_old(), "old")
 new = ref_test(get_new(), "new")
+print(f'Old is {new / old:.2f} times faster than new one.')
+
+################################################################################
+
+
+print("### Recalculate 10k rows with a previous formula")
+
+count = 1_000
+def parent_test(en):
+  en.apply([
+      ['AddTable', 'Orders', []],
+      ['AddColumn', 'Orders', 'Value', {'type': 'Int' }],
+      ['AddColumn', 'Orders', 'Previous', {'type': 'Ref:Orders', 'formula': 'Orders.lookupOne(id=($id - 1))', 'isFormula': True}],
+      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Value + ($Previous.Total if $id > 1 else 0)', 'isFormula': True}],
+    ])
+  elapsed = start()
+  actions = ['BulkAddRecord', 'Orders', [None] * count, {'Value': [1] * count}]
+  en.apply(actions)
+  # Now update the first one
+  en.apply(['UpdateRecord', 'Orders', 1, {'Value': 100}])
+  return elapsed()
+  
+old = parent_test(get_old())
+print(f"Old, Time: {new:.3f}s")
+new = parent_test(get_new())
+print(f"New, Time: {new:.3f}s")
+
 print(f'Old is {new / old:.2f} times faster than new one.')
 
 ################################################################################
