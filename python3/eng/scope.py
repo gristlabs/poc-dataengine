@@ -39,10 +39,12 @@ class Scope:
     for tableId in self.tables:
       context[tableId] = UserTable(tableId, self)
 
+
   @measure
   def is_dirty(self, colRef: int, rowId: int):
-    has = self.db.query("SELECT 1 FROM recalc WHERE colRef = ? AND rowId = ?", (colRef, rowId)).fetchone()
-    return bool(has)
+    has = self.db.query("SELECT EXISTS(SELECT 1 FROM recalc WHERE colRef = ? AND rowId = ?)", (colRef, rowId)).fetchone()[0]
+    return has == 1
+
 
   @measure
   def evaluate(self, node: Node, formula: str):
@@ -261,7 +263,7 @@ class Rec:
       fieldRef, self.relation)
 
     add_edge(self.scope.db, edge)
-
+    
     if self.scope.is_dirty(fieldRef, self.id):
       raise OrderCellError(edge)
 
