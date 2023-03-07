@@ -23,6 +23,7 @@ class Engine:
     self.db: Database = db
     self.readSchema()
     self.scope = Scope()
+    self.size = 1
     generate_views(db)
 
 
@@ -72,6 +73,11 @@ class Engine:
     else:
       result = method(action)
 
+    if action[0] == "Calculate":
+      self.size = 100000
+    else:
+      self.size = 1
+
     self.db.tran(self.recalculate)
 
     # Cleanup summaries tables
@@ -94,6 +100,7 @@ class Engine:
     while self.db.tran(self.recalculateBatch):
       pass
 
+
   @measure
   def recalculateBatch(self):
     # print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
@@ -102,7 +109,7 @@ class Engine:
     self.invalidate()
 
     # Get next batch to update
-    nextCells = self.getNextCells(1)
+    nextCells = self.getNextCells(self.size)
     if not nextCells:
       return False
 
@@ -131,6 +138,7 @@ class Engine:
 
   def recalc_length(self):
     return self.db.query("select count(*) as cnt from recalc").fetchone()[0]
+
 
   @measure
   def removeFromRecalc(self, recalculated: Set[Node]):

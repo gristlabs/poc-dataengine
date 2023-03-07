@@ -6,38 +6,37 @@ print("### Adding records with 2 formulas with identity relation test 1k rows")
 
 count = 1_000
 
+def run(old_test, new_test):
+  old = old_test()
+  print(f"Old, Time: {old:.3f}s")
+  new = new_test()
+  print(f"New Time: {new:.3f}s")
+  print(f'Old is {new / old:.2f} times faster than new one.')
+
+
 def simple_test(en):
   en.apply([
-      ['AddTable', 'Orders', []],
-      ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
-      ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
-      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
+      ['AddTable', 'Table1', []],
+      ['AddColumn', 'Table1', 'A', {'type': 'Int' }],
+      ['AddColumn', 'Table1', 'B', {'type': 'Int', 'formula': '$A + 1', 'isFormula': True}],
+      ['AddColumn', 'Table1', 'C', {'type': 'Int', 'formula': '$A + $B', 'isFormula': True}],
     ])
-  en.apply(['AddRecord', 'Orders', None, {'Price': 0}])
+  en.apply(['AddRecord', 'Table1', None, {'A': 0}])
   elapsed = start()
-  actions = list(['AddRecord', 'Orders', None, {'Price': i % 100}] for i in range(count))
+  actions = list(['AddRecord', 'Table1', None, {'A': i % 100}] for i in range(count))
   en.apply(actions)
   return elapsed()
 
 count = 1_000
-old_time = simple_test(get_old())
-print(f"Old, Time: {old_time:.3f}s")
-new_time = simple_test(get_new())
-print(f"New, Time: {new_time:.3f}s")
-
-print(f'Old is {new_time / old_time:.2f} times faster than new one.')
+run(lambda: simple_test(get_old()), lambda: simple_test(get_new()))
 
 ################################################################################
 
 print("### Adding records with 2 formulas with identity relation test 10k rows")
 
 count = 10_000
-old_time = simple_test(get_old())
-print(f"Old, Time: {old_time:.3f}s")
+run(lambda: simple_test(get_old()), lambda: simple_test(get_new()))
 
-new_time = simple_test(get_new())
-print(f"New, Time: {new_time:.3f}s")
-print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 ################################################################################
 
@@ -45,52 +44,46 @@ print("### Adding records with 2 formulas with identity relation test 30k rows, 
 
 def bulk_test(en):
   en.apply([
-      ['AddTable', 'Orders', []],
-      ['AddColumn', 'Orders', 'Price', {'type': 'Int' }],
-      ['AddColumn', 'Orders', 'Rate', {'type': 'Int', 'formula': '$Price + 1', 'isFormula': True}],
-      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Price * $Rate', 'isFormula': True}],
+      ['AddTable', 'Table1', []],
+      ['AddColumn', 'Table1', 'A', {'type': 'Int' }],
+      ['AddColumn', 'Table1', 'B', {'type': 'Int', 'formula': '$A + 1', 'isFormula': True}],
+      ['AddColumn', 'Table1', 'C', {'type': 'Int', 'formula': '$A + $B', 'isFormula': True}],
     ])
   elapsed = start()
 
-  price = [i % 100 for i in range(count)]
-  actions = ['BulkAddRecord', 'Orders', [None] * count, {'Price': price}]
+  vals = [i % 100 for i in range(count)]
+  actions = ['BulkAddRecord', 'Table1', [None] * count, {'A': vals}]
   en.apply(actions)
   return elapsed()
 
 count = 30_000
-old_time = bulk_test(get_old())
-print(f"Old, Time: {old_time:.3f}s")
+run(lambda: bulk_test(get_old()), lambda: bulk_test(get_new()))
 
-new_time = bulk_test(get_new())
-print(f"New, Time: {new_time:.3f}s")
-print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 ################################################################################
 
 print("### Triggering update of 10k records by updating a single referenced record")
 
 count = 10_000
-def ref_test(en, msg=""):
+def ref_test(en):
   en.apply([
-      ['AddTable', 'Catalog', []],
-      ['AddColumn', 'Catalog', 'Price', {'type': 'Int' }],
-      ['AddTable', 'Items', []],
-      ['AddColumn', 'Items', 'Catalog', {'type': 'Ref:Catalog' }],
-      ['AddColumn', 'Items', 'Price', {'type': 'Int', 'formula': '$Catalog.Price', 'isFormula': True}],
+      ['AddTable', 'Dict', []],
+      ['AddColumn', 'Dict', 'Value', {'type': 'Int' }],
+
+      ['AddTable', 'List', []],
+      ['AddColumn', 'List', 'Dict', {'type': 'Ref:Dict' }],
+      ['AddColumn', 'List', 'Value', {'type': 'Int', 'formula': '$Dict.Value', 'isFormula': True}],
     ])
-  en.apply(['AddRecord', 'Catalog', None, {'Price': 10}])
-  actions = list(['AddRecord', 'Items', None, {'Catalog': 1}] for i in range(count))
+  en.apply(['AddRecord', 'Dict', None, {'Value': 10}])
+  actions = list(['AddRecord', 'List', None, {'Dict': 1}] for i in range(count))
   en.apply(actions)
 
   # Now update the price in the Price table, this should trigger a recalc of the Value column in Items
   elapsed = start()
-  en.apply(['UpdateRecord', 'Catalog', 1, {'Price': 20}])
-  print(f"ref_test for {msg}: {elapsed():.3f}")
+  en.apply(['UpdateRecord', 'Dict', 1, {'Value': 20}])
   return elapsed()
   
-old = ref_test(get_old(), "old")
-new = ref_test(get_new(), "new")
-print(f'Old is {new / old:.2f} times faster than new one.')
+run(lambda: ref_test(get_old()), lambda: ref_test(get_new()))
 
 ################################################################################
 
