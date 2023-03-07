@@ -16,11 +16,11 @@ def run(old_test, new_test):
 
 def simple_test(en):
   en.apply([
-      ['AddTable', 'Table1', []],
-      ['AddColumn', 'Table1', 'A', {'type': 'Int' }],
-      ['AddColumn', 'Table1', 'B', {'type': 'Int', 'formula': '$A + 1', 'isFormula': True}],
-      ['AddColumn', 'Table1', 'C', {'type': 'Int', 'formula': '$A + $B', 'isFormula': True}],
-    ])
+    ['AddTable', 'Table1', []],
+    ['AddColumn', 'Table1', 'A', {'type': 'Int' }],
+    ['AddColumn', 'Table1', 'B', {'type': 'Int', 'formula': '$A + 1', 'isFormula': True}],
+    ['AddColumn', 'Table1', 'C', {'type': 'Int', 'formula': '$A + $B', 'isFormula': True}],
+  ])
   en.apply(['AddRecord', 'Table1', None, {'A': 0}])
   elapsed = start()
   actions = list(['AddRecord', 'Table1', None, {'A': i % 100}] for i in range(count))
@@ -62,20 +62,20 @@ run(lambda: bulk_test(get_old()), lambda: bulk_test(get_new()))
 
 ################################################################################
 
-print("### Triggering update of 10k records by updating a single referenced record")
+print("### Triggering update of 30k records by updating a single referenced record")
 
-count = 10_000
+count = 30_000
 def ref_test(en):
   en.apply([
-      ['AddTable', 'Dict', []],
-      ['AddColumn', 'Dict', 'Value', {'type': 'Int' }],
+    ['AddTable', 'Dict', []],
+    ['AddColumn', 'Dict', 'Value', {'type': 'Int' }],
 
-      ['AddTable', 'List', []],
-      ['AddColumn', 'List', 'Dict', {'type': 'Ref:Dict' }],
-      ['AddColumn', 'List', 'Value', {'type': 'Int', 'formula': '$Dict.Value', 'isFormula': True}],
-    ])
+    ['AddTable', 'List', []],
+    ['AddColumn', 'List', 'Dict', {'type': 'Ref:Dict' }],
+    ['AddColumn', 'List', 'Value', {'type': 'Int', 'formula': '$Dict.Value', 'isFormula': True}],
+  ])
   en.apply(['AddRecord', 'Dict', None, {'Value': 10}])
-  actions = list(['AddRecord', 'List', None, {'Dict': 1}] for i in range(count))
+  actions = ['BulkAddRecord', 'List', [None] * count, {'Dict': [1] * count}]
   en.apply(actions)
 
   # Now update the price in the Price table, this should trigger a recalc of the Value column in Items
@@ -93,16 +93,18 @@ print("### Recalculate all formulas in a big file")
 old = load_old("big.grist", calculate = False)
 new = load_new("big.grist", calculate = False)
 
+
+elapsed = start()
+new.apply(['Calculate'])
+print(f"New, Time: {elapsed():.3f}s")
+new_time = elapsed()
+
 elapsed = start()
 old.apply(['Calculate'])
 print(f"Old, Time: {elapsed():.3f}s")
 old_time = elapsed()
 
-elapsed = start()
-new.apply(['Calculate'])
-print(f"New, Time: {elapsed():.3f}s")
-
-print(f'Old is {elapsed() / old_time:.2f} times faster than new one.')
+print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 ################################################################################
 # Now trigger some recalculations and see how fast they are. Changing Earth Radius will
@@ -165,9 +167,10 @@ def parent_test(en):
   return elapsed()
   
 old = parent_test(get_old())
-print(f"Old, Time: {new:.3f}s")
+print(f'Old, Time: {old:.3f}s')
+
 new = parent_test(get_new())
-print(f"New, Time: {new:.3f}s")
+print(f'New, Time: {new:.3f}s')
 
 print(f'Old is {new / old:.2f} times faster than new one.')
 
