@@ -40,9 +40,8 @@ class SqlDatabase:
       else:
         return runner.execute(sql, arg)
     except sqlite3.OperationalError as error:
-      if DEBUG:
-        print(sql)
-        print(error)
+      print(sql)
+      print(error)
       raise error
 
 

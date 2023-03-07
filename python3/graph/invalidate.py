@@ -25,13 +25,14 @@ def invalidated_view(db: Database):
               WHERE type like "RefList%"''').fetchall()
   multi = set(id for (id,) in list)
 
-  # The hard part is to create a queries that have relative dependencies.
-  parts = [relativeEdges(db, edge, multi) for edge in edges]
-  # Now the easy part. Add cell level dependencies (those that are not relative and are static - they don't
+  parts = []
+  # Add cell level dependencies (those that are not relative and are static - they don't
   # need to be recomputed when a edge is changed)
   parts += directEdges()
   # Now add filter edges from the graph.
   parts += filterEdges(db)
+  # The hard part is to create a queries that have relative dependencies.
+  parts += [relativeEdges(db, edge, multi) for edge in edges]
 
   # Create a graph for each table
   sql = "\n UNION ALL \n".join(parts)

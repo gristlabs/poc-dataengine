@@ -6,7 +6,7 @@ from make import get_new, get_old, load_new, load_old
 
 print("### Recalculate 10k rows with a previous formula")
 
-count = 2000
+count = 10000
 def parent_test(en):
   en.apply([
       ['AddTable', 'Orders', []],

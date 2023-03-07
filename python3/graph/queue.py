@@ -25,10 +25,11 @@ def queue_view(db: Database):
   multi = set(id for (id,) in list)
 
   # Generate a graph for each column dependency
-  parts = [relative_edge(db, edge, multi) for edge in edges]
+  parts: List[str] = []
   # Now add direct and filter edges.
   parts += direct_edges()
   parts += filter_edges(db)
+  parts += [relative_edge(db, edge, multi) for edge in edges]
 
   sql = "\n AND \n".join(parts)
 

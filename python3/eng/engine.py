@@ -71,7 +71,8 @@ class Engine:
       result = self.db.apply(action)
     else:
       result = method(action)
-    self.recalculate()
+
+    self.db.tran(self.recalculate)
 
     # Cleanup summaries tables
     def cleanup():
@@ -90,23 +91,18 @@ class Engine:
   @measure
   def recalculate(self, limit=None):
     self.loop = 0
-    while self.recalculateBatch():
+    while self.db.tran(self.recalculateBatch):
       pass
-
 
   @measure
   def recalculateBatch(self):
-    return self.db.tran(self.recalculateBatchTran)
-
-
-  def recalculateBatchTran(self):
     # print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
   
     # Invalidate all cells
     self.invalidate()
 
     # Get next batch to update
-    nextCells = self.getNextCells()
+    nextCells = self.getNextCells(1)
     if not nextCells:
       return False
 
@@ -119,8 +115,8 @@ class Engine:
     # Update cells
     for cell in nextCells:
       self.loop += 1
-      # if self.loop % 5000 == 0 and self.loop > 10:
-      #   print("Cell loop: {}".format(self.loop))
+      if self.loop % 10_000 == 0 and self.loop > 10:
+        print(f'Loop: {self.loop}, Recalc: {self.recalc_length()}')
       result = self.execute_formula(cell)
       if result == "retry":
         break
@@ -132,6 +128,9 @@ class Engine:
 
     return True
 
+
+  def recalc_length(self):
+    return self.db.query("select count(*) as cnt from recalc").fetchone()[0]
 
   @measure
   def removeFromRecalc(self, recalculated: Set[Node]):
@@ -180,9 +179,10 @@ class Engine:
   
 
   @measure
-  def getNextCells(self, count=1):
+  def getNextCells(self, count=10000):
     result = self.db.all(f'''
-      select colRef, rowId from queue
+      select colRef, rowId from recalc rl
+      where not exists (select 1 from generic g where g.lColumn = rl.colRef and g.lRow = rl.rowId)
       limit ({count})
     ''')
     return [Node(x[0], x[1]) for x in result]

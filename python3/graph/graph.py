@@ -3,6 +3,7 @@ import json
 from common import Edge, measure
 from common.common import STATS
 from database import Database
+from .generic import generic_view
 from .queue import queue_view
 from .invalidate import invalidated_view
 from .edges import get_edges
@@ -103,3 +104,4 @@ def generate_views(db: Database):
     print('Generating views...') 
   invalidated_view(db)
   queue_view(db)
+  generic_view(db)

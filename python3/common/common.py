@@ -94,7 +94,7 @@ def print_times(frames= None, indent: int = 0):
       name = frame.name
       avg = total / count
       tabs = " " * (indent)
-      print(tabs + f'{name}: {count} calls, {total:.3f} total, {avg:.3f} avg')
+      print(tabs + f'{name}: {count} calls, {total:.2f}s total, {avg:.6f} avg')
     print_times(list(frame.kids.values()), indent + 1)
 
 
