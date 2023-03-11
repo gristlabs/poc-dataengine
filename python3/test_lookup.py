@@ -37,10 +37,14 @@ class LookupTests(unittest.TestCase):
         
         self.assertEqual(db.query("select Sum from Log where id = 3").fetchone()[0], 6)
 
+
         # Remove second record
         en.apply(["DeleteRecord", "Log", 2])
 
         self.assertEqual(db.query("select Sum from Log where id = 3").fetchone()[0], 3)
+
+        en.apply(["AddRecord", "Log", None, {"Value": 4}])
+        self.assertEqual(db.query("select Sum from Log where id = 4").fetchone()[0], 7)
 
 
 if __name__ == '__main__':

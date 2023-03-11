@@ -3,6 +3,7 @@ import os
 from typing import List, Set
 
 from common import Cell, Edge, Node, measure
+from common.common import DEBUG
 from database import Database
 from graph import add_edge, generate_views
 from common import replace_dollar_attrs
@@ -24,7 +25,7 @@ class Engine:
     self.readSchema()
     self.scope = Scope()
     self.size = 1
-    generate_views(db)
+    self.last_full = True
 
 
   def readSchema(self):
@@ -97,7 +98,11 @@ class Engine:
   @measure
   def recalculate(self, limit=None):
     self.loop = 0
-    while self.db.tran(self.recalculateBatch):
+    
+    # Prepare scope with a schema we have
+    self.prepareScope()
+
+    while self.recalculateBatch():
       pass
 
 
@@ -106,15 +111,17 @@ class Engine:
     # print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
   
     # Invalidate all cells
+
     self.invalidate()
 
-    # Get next batch to update
-    nextCells = self.getNextCells(self.size)
-    if not nextCells:
-      return False
+    size = 500_000 if self.last_full else 1
 
-    # Prepare scope with a schema we have
-    self.prepareScope()
+    # Get next batch to update
+    nextCells = self.getNextCells()
+    if not nextCells:
+      if self.recalc_length() > 0:
+        raise Exception("Recalc table is not empty")
+      return False
 
     # Recalculated cells
     recalculated: Set[Node] = set()
@@ -122,16 +129,20 @@ class Engine:
     # Update cells
     for cell in nextCells:
       self.loop += 1
-      if self.loop % 10_000 == 0 and self.loop > 10:
-        print(f'Loop: {self.loop}, Recalc: {self.recalc_length()}')
+      if (self.loop % 10000 == 0 and self.loop > 1) or DEBUG:
+        print(f'Loop: {self.loop}, Recalc: {self.recalc_length()}, Cell: {self.db.colId(cell.colRef)}:{cell.rowId}')
       result = self.execute_formula(cell)
       if result == "retry":
-        break
-      self.db.apply(result)
-      recalculated.add(cell)
+        # Update this node seq
+        self.increment_single(cell.colRef, cell.rowId)
+      else:
+        self.db.apply(result)
+        recalculated.add(cell)
     
     # Remove recalculated cells from recalc table
+    self.last_full = len(recalculated) == len(nextCells)
     self.removeFromRecalc(recalculated)
+    recalculated.clear()
 
     return True
 
@@ -147,6 +158,9 @@ class Engine:
       WHERE colRef = ? AND rowId = ?
     ''', recalculated)
 
+    for cell in recalculated:
+      self.decrease_listeners(cell.colRef, cell.rowId)
+
 
   @measure
   def invalidate(self):
@@ -154,13 +168,149 @@ class Engine:
     self.invalidate_cells()
     self.clear_changes()
 
+  
+  @measure
+  def calculate_indegree_full(self):
+    self.db.update('''
+      update recalc set seq = (
+          SELECT COUNT(*) FROM (SELECT DISTINCT * FROM (
+          SELECT r2.colRef, r2.rowId FROM cell_graph g
+          JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
+          WHERE g.lColumn = recalc.colRef AND g.lRow = recalc.rowId
+
+          UNION ALL
+
+          SELECT rr.colRef, rr.rowId FROM cell_graph g
+          JOIN recalc rr ON g.rColumn = rr.colRef AND g.lRow = 0
+          JOIN recalc rl on rr.rowId = rl.rowId and g.lColumn = rl.colRef
+          WHERE g.lColumn = recalc.colRef AND rl.rowId = recalc.rowId
+
+          UNION ALL
+
+          SELECT r2.colRef, r2.rowId FROM filter_graph g
+          JOIN recalc r2 ON g.rColumn = r2.colRef
+          WHERE g.lColumn = recalc.colRef AND g.lRow = recalc.rowId
+        ))
+      )
+      where seq is null
+    ''')
+
   @measure
   def invalidate_cells(self):
+    self.add_to_recalc()
+
+    # Now for every added cell increment its listeners and calculate dependencies count
+    for (colRef, rowId) in self.db.all('select colRef, rowId from recalc where `seq` is null'):
+      # Now increment every listener
+      self.calculate_indegree(colRef, rowId)
+
+      self.increment_listeners(colRef, rowId)
+
+    # self.calculate_indegree_full()
+
+
+  def increment_single(self, colRef, rowId):
+    self.db.update('update recalc set seq = seq + 1 where colRef = ? and rowId = ?', (colRef, rowId))
+
+
+  @measure
+  def increment_listeners(self, colRef, rowId):
+    listeners = self.get_listeners(colRef, rowId)
+
+    # print(f'For cell {colRef}:{rowId} found {len(listeners)} listeners')
+    if listeners:
+      self.db.updateMany('update recalc set seq = seq + 1 where colRef = ? and rowId = ?', listeners)
+
+  @measure
+  def get_listeners(self, colRef, rowId):
+    listeners = self.db.query('''
+      SELECT DISTINCT * FROM (
+        SELECT r.colRef, r.rowId FROM cell_graph g
+        JOIN recalc r on g.lColumn = r.colRef AND g.lRow = r.rowId
+        WHERE g.rColumn = ? AND g.rRow = ?
+        UNION ALL
+        SELECT rl.colRef, rl.rowId
+        FROM cell_graph g
+        CROSS JOIN recalc rl ON g.lColumn = rl.colRef AND g.lRow = 0
+        WHERE g.rColumn = ? AND rl.rowId = ?
+        UNION ALL
+        select r.colRef, r.rowId from filter_graph g
+        join recalc r on g.lColumn = r.colRef and g.lRow = r.rowId
+        where g.rColumn = ?
+      )
+    ''', (colRef, rowId, colRef, rowId, colRef)).fetchall()
+    
+    return listeners
+
+  @measure
+  def decrease_listeners(self, colRef, rowId):
+    listeners = self.get_listeners(colRef, rowId)
+
+    # print(f'For cell {colRef}:{rowId} found {len(listeners)} listeners')
+    if listeners:
+      self.db.updateMany('update recalc set seq = seq - 1 where colRef = ? and rowId = ? and seq > 0', listeners)
+
+  @measure
+  def calculate_indegree(self, colRef, rowId):
+    seq = self.db.query('''
+      SELECT COUNT(*) FROM (SELECT DISTINCT * FROM (
+        SELECT r2.colRef, r2.rowId FROM cell_graph g
+        JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
+        WHERE g.lColumn = ? AND g.lRow = ?
+
+        UNION ALL
+
+        SELECT rr.colRef, rr.rowId FROM cell_graph g
+        JOIN recalc rr ON g.rColumn = rr.colRef AND g.lRow = 0
+        JOIN recalc rl on rr.rowId = rl.rowId and g.lColumn = rl.colRef
+        WHERE g.lColumn = ? AND rl.rowId = ?
+
+        UNION ALL
+
+        SELECT r2.colRef, r2.rowId FROM filter_graph g
+        JOIN recalc r2 ON g.rColumn = r2.colRef
+        WHERE g.lColumn = ? AND g.lRow = ?
+      ))
+    ''', (colRef, rowId, colRef, rowId, colRef, rowId)).fetchone()[0]
+    # print(f'For cell {colRef}:{rowId} found {seq} dependencies')
+    self.db.update('update recalc set seq = ? where colRef = ? and rowId = ?', (seq, colRef, rowId))
+
+  @measure
+  def add_to_recalc(self):
     self.db.update('''
-      INSERT OR IGNORE INTO recalc (colRef, rowId)
-      SELECT distinct colRef, rowId
-      FROM invalidated
-    ''')
+    INSERT OR IGNORE INTO recalc (colRef, rowId)
+    SELECT g.lColumn, g.lRow
+    FROM changes c
+    CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND c.rowId = g.rRow
+    UNION ALL
+    SELECT g.lColumn, g.lRow
+    FROM changes c
+    CROSS JOIN filter_graph g ON c.colRef = g.rColumn AND c.value = g.filter
+    UNION ALL
+    SELECT g.lColumn, c.rowId
+    FROM changes c
+    CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND g.lRow = 0
+  ''')
+
+
+    # # Calculate dependencies count
+    # self.db.update('''
+    #   UPDATE recalc r
+    #   SET seq = (
+    #     SELECT COUNT(*) FROM (
+    #       SELECT DISTINCT r2.colRef, r2.rowId FROM cell_graph g
+    #       JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
+    #       WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
+
+    #       UNION
+
+    #       SELECT DISTINCT r2.colRef, r2.rowId FROM filter_graph g
+    #       JOIN recalc r2 ON g.rColumn = r2.colRef
+    #       WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
+    #     )
+    #   )
+    #   WHERE seq IS NULL
+    # ''')
 
   @measure
   def clear_changes(self):
@@ -189,9 +339,9 @@ class Engine:
   @measure
   def getNextCells(self, count=10000):
     result = self.db.all(f'''
-      select colRef, rowId from recalc rl
-      where not exists (select 1 from generic g where g.lColumn = rl.colRef and g.lRow = rl.rowId)
-      limit ({count})
+      select colRef, rowId from recalc
+      where seq = 0
+      limit {count}
     ''')
     return [Node(x[0], x[1]) for x in result]
 
@@ -212,7 +362,7 @@ class Engine:
       # print(f'Calculating {self.db.tableId(node.colRef)}.{self.db.colId(node.colRef)} {node.rowId}')
       return self.scope.evaluate(node, formula)
     except OrderCellError as e:
-      # print(f'Waiting for a cell {self.db.tableId(e.edge.rColumn)}.{self.db.colId(e.edge.rColumn)} {e.edge.rRow}')
+      # print(f'Waiting for a cell {self.db.tableId(e.edge.colRef)}.{self.db.colId(e.edge.colRef)} {e.edge.rowId}')
       return "retry"
 
 
@@ -311,28 +461,27 @@ class Engine:
     # Before deleting the record, we need to invalidate all formulas that depend on it.
     # We will do it by adding to the recalc all columns that depend on this columns
     tableRef = self.tables[tableId]['_id']
-    self.db.update(f'''
-      INSERT OR IGNORE INTO changes (colRef, rowId)
-      SELECT id, ?
-      FROM _grist_Tables_column c WHERE parentId = ?
-    ''', (rowId, tableRef))
     # Also add dummy id column so that any lookup is invalidated
     self.db.update(f'''
       INSERT OR IGNORE INTO changes (colRef, rowId)
       SELECT ?, ?
     ''', (-tableRef, rowId,))
+    # Now clear it from the graphs
+    self.db.update(f'''
+      DELETE FROM cell_graph
+      WHERE (lColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?)
+      AND lRow = ?) OR (rColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?) AND rRow = ?)
+    ''', (tableRef, rowId, tableRef, rowId))
+    # Now the same for filter_graph
+    self.db.update(f'''
+      DELETE FROM filter_graph
+      WHERE (lColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?) AND lRow = ?) OR
+      rColumn IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?)
+    ''', (tableRef, rowId, tableRef))
+  
     # Invalidate every listener
     self.invalidate_cells()
     self.clear_changes()
-    # Now remove this row from the recalc table
-    self.db.update(f'''
-      DELETE FROM recalc
-      WHERE rowId = ? and colRef IN (SELECT id FROM _grist_Tables_column c WHERE parentId = ?)
-    ''', (rowId, tableRef))
-    self.db.update(f'''
-      DELETE FROM recalc
-      WHERE rowId = ? and colRef = ?
-    ''', (rowId, -tableRef))
     # And now we can delete the record
     self.db.apply(action)
 

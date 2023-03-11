@@ -10,16 +10,14 @@ Database part of the engine. Can apply doc actions but doesn't do the recalculat
 Keeps track of cells that have changed.
 '''
 class Database(SqlDatabase):
-  def __init__(self, filename = ':memory:', overwrite = False):
+  def __init__(self, filename=None, overwrite = False):
     super().__init__(filename, overwrite)
 
   def ignore(self, sql, args=None):
     try:
       self.update(sql, args)
     except BaseException as error:
-      if DEBUG:
-        print("Ignoring error: " + str(error))
-
+      pass
 
   def clear(self):
     self.update('DELETE FROM changes')
@@ -248,8 +246,8 @@ class Database(SqlDatabase):
     values = list(convert(val) for val in info.values())
     def invoke():
       rowId = self.update(f"INSERT INTO `{tableId}` ({cols}) VALUES ({vals})", values).lastrowid
-      changed = tuple((self.colRef(tableId, colId), rowId) for colId in info.keys())
-      self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
+      changed = tuple((self.colRef(tableId, colId), rowId, value) for colId, value in info.items())
+      self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId, value) VALUES (?, ?, ?)", changed)
       return rowId
     return self.tran(invoke)
 
@@ -267,10 +265,12 @@ class Database(SqlDatabase):
       prev = self.query(f"SELECT {cols} FROM `{tableId}` WHERE id = ?", (rowId,)).fetchone()
       if prev == tuple(values):
         return
+      if not prev:
+        raise Exception(f'No such row: {tableId}.{rowId}')
       self.update(f"UPDATE `{tableId}` SET {cols_up} WHERE id = ?", values + [rowId])
-      changed = [(self.colRef(tableId, colId), rowId) for index, colId in enumerate(keys) if prev[index] != values[index]]
+      changed = [(self.colRef(tableId, colId), rowId, values[index]) for index, colId in enumerate(keys) if prev[index] != values[index]]
       if changed:
-        self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId) VALUES (?, ?)", changed)
+        self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId, value) VALUES (?, ?, ?)", changed)
     self.tran(doUpdateRecord)
 
 

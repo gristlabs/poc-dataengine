@@ -78,6 +78,8 @@ def measure(func):
       current.total += elapsed
       current.count += 1
       current = current.parent
+      if elapsed > 0.5:
+        print(f'{name}: {elapsed:.2f}s')
   return wrapper
 
 
@@ -92,9 +94,9 @@ def print_times(frames= None, indent: int = 0):
     if total > 0.05:
       count = frame.count
       name = frame.name
-      avg = total / count
+      avg = (total / count) * 1000
       tabs = " " * (indent)
-      print(tabs + f'{name}: {count} calls, {total:.2f}s total, {avg:.6f} avg')
+      print(tabs + f'{name}: {count} calls, {total:.2f}s total, {avg:.6f}ms avg')
     print_times(list(frame.kids.values()), indent + 1)
 
 

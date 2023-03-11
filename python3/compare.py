@@ -151,7 +151,7 @@ print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 print("### Recalculate 5k rows with a previous formula")
 
-count = 5_000
+count = 20_000
 def parent_test(en):
   en.apply([
       ['AddTable', 'Orders', []],

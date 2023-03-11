@@ -46,6 +46,36 @@ class Scope:
     return has == 1
 
 
+  def resolve(self, tableId, colId, rowId):
+    return self.db.resolve(tableId, colId, rowId)
+  
+
+  def listen(self, colRef: int, rowId: int):
+
+    lRow = self.rowId
+    lCol = self.colRef
+
+    rRow = rowId
+    rCol = colRef
+
+    # if this is same table add identity relation
+    if self.db.tableId(lCol) == self.db.tableId(rCol) and lRow == rRow:
+      rRow = 0
+      lRow = 0
+
+    self.db.update(f'''
+      INSERT OR IGNORE INTO cell_graph (lColumn, lRow, rColumn, rRow)
+      VALUES (?, ?, ?, ?)
+    ''', (lCol, lRow, rCol, rRow))
+
+
+  def monitor(self, tableId: str, **kwargs):
+    self.db.updateMany(f'''
+      INSERT OR IGNORE INTO filter_graph (lColumn, lRow, rColumn, filter)
+      VALUES (?, ?, ?, ?)
+    ''', [(self.colRef, self.rowId, self.db.colRef(tableId, colId), filter) for colId, filter in kwargs.items()])
+
+
   @measure
   def evaluate(self, node: Node, formula: str):
 
@@ -98,6 +128,7 @@ class Scope:
     context = self.context
     exec(code_obj, context)
     return context['f']()
+
 
 class UserTable:
   __slots__ = ('scope', 'tableId')
@@ -195,25 +226,8 @@ class UserTable:
     record = self.scope.db.query(sql, tuple(kwargs.values())).fetchone()
     rowId = record[0] if record else 0
 
-    if rowId != 0:
-      for k, v in kwargs.items():
-        # Now inform that we had a dependency on that record and that filters
-        # And test if those were resolved before, unfortunately those are cell level direct dependencies
-        byValue = Edge(
-          self.scope.colRef, self.scope.node.rowId,
-          db.colRef(self.tableId, k), rowId
-        )
-        
-        # Lookups are different, they are allowed to be recalculated 2 times as they don't report
-        # a dependency upfront.
-        add_edge(self.scope.db, byValue)
-
-    for k, v in kwargs.items():
-      byFilter = Edge(
-        self.scope.colRef, self.scope.node.rowId,
-        db.colRef(self.tableId, k), (0, db.colRef(self.tableId, k), v)
-      )
-      add_edge(self.scope.db, byFilter)
+    # And listen to changes for all columns that satisfies the filter
+    self.scope.monitor(self.tableId, **kwargs)
 
     if not rowId:
       return EmptyRec(self.scope, self.tableId)
@@ -255,20 +269,14 @@ class Rec:
 
     fieldRef = db.colRef(self.tableId, fieldId)
 
-    # First check if scope even knows about this requirement, that we need a column from a current row.
-    left_rel = self.scope.rowId if isinstance(self.relation, int) else 'n'
+    # First subscribe to changes in this column, this will throw an exception if the column is dirty
+    self.scope.listen(fieldRef, self.rowId)
 
-    edge = Edge(
-      self.scope.colRef, left_rel,
-      fieldRef, self.relation)
+    if self.scope.is_dirty(fieldRef, self.rowId):
+      raise OrderCellError(Node(fieldRef, self.rowId))
 
-    add_edge(self.scope.db, edge)
-
-    if self.scope.is_dirty(fieldRef, self.id):
-      raise OrderCellError(edge)
-
-    # We have this data, so we can get it from the scope using current row value.
-    value = db.resolve(self.tableId, fieldId, self.rowId)
+    # Now resolve the value of this column
+    value = self.scope.resolve(self.tableId, fieldId, self.rowId)
 
     # Most of the time we will return just the value, but sometimes we need to create a dynamic
     # type, for example for reference columns
@@ -303,7 +311,7 @@ class Rec:
 class OrderCellError(Exception):
   __slots__ = ('edge')
 
-  def __init__(self, edge: Edge):
+  def __init__(self, edge: Node):
     self.edge = edge
 
 

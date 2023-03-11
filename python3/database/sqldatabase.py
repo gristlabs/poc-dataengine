@@ -17,7 +17,8 @@ def clear_db_state(filename):
 
 
 class SqlDatabase:
-  def __init__(self, filename = ':memory:', overwrite = False):
+  def __init__(self, filename=None, overwrite = False):
+    filename = filename or ':memory:'
     self.filename = filename
     self.cursor = None
     if overwrite and filename != ':memory:':
@@ -121,15 +122,18 @@ class SqlDatabase:
       CREATE TABLE IF NOT EXISTS changes (
         colRef INTEGER,
         rowId INTEGER,
+        value BLOB,
         PRIMARY KEY(colRef, rowId)
       )''')
-    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, PRIMARY KEY(colRef, rowId))')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, status INTEGER, seq INTEGER DEFAULT 0, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
         (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
     self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
+    self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_status ON "recalc" ("status", "colRef", "rowId")')
+    self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_seq ON "recalc" ("seq", "colRef", "rowId")')
 
     # Schema for graph
     self._sql.execute('''
@@ -144,16 +148,6 @@ class SqlDatabase:
         "parentId",
         "type"
       )
-    ''')
-
-
-    # Schema for graph
-    self._sql.execute('''
-      CREATE TABLE IF NOT EXISTS graph (
-      lColumn INTEGER,
-      rColumn INTEGER,
-      rRow JSON,
-      PRIMARY KEY(lColumn, rColumn, rRow))
     ''')
 
     self._sql.execute('''
@@ -230,6 +224,15 @@ class SqlDatabase:
       "rColumn",
       "rRow"
     );
+    CREATE INDEX IF NOT EXISTS "cell_graph_i1" ON "cell_graph" (
+      "lColumn",
+      "lRow",
+      "rColumn"
+    );
+    CREATE INDEX IF NOT EXISTS "cell_graph_i2" ON "cell_graph" (
+      "rRow",
+      "rColumn"
+    );
     CREATE INDEX IF NOT EXISTS "formulas" ON "_grist_Tables_column" (
       "parentId",
       "formula",
@@ -247,11 +250,6 @@ class SqlDatabase:
     CREATE UNIQUE INDEX IF NOT EXISTS "colId" ON "_grist_Tables_column" (
       "colId",
       "parentId"
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS "graph_n" ON "graph" (
-      "rRow",
-      "lColumn",
-      "rColumn"
     );
     ''')
 
