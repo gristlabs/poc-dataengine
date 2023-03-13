@@ -1,11 +1,10 @@
-import json
-import os
+import time
 from typing import List, Set
 
 from common import Cell, Edge, Node, measure
 from common.common import DEBUG
 from database import Database
-from graph import add_edge, generate_views
+from graph import add_edge
 from common import replace_dollar_attrs
 from .scope import Scope, OrderCellError
 
@@ -26,6 +25,8 @@ class Engine:
     self.scope = Scope()
     self.size = 1
     self.last_full = True
+    self.loop = 0
+    self.start = time.time()
 
 
   def readSchema(self):
@@ -97,25 +98,22 @@ class Engine:
 
   @measure
   def recalculate(self, limit=None):
-    self.loop = 0
-    
     # Prepare scope with a schema we have
     self.prepareScope()
 
+    self.invalidate()
+
+    prev = self.start
+
     while self.recalculateBatch():
       pass
+    
+    if self.start != prev:
+      print('')
 
 
   @measure
   def recalculateBatch(self):
-    # print("Loop: {}, Recalc: {}".format(self.loop, self.db.query("select count(*) as cnt from recalc").fetchone()[0]))
-  
-    # Invalidate all cells
-
-    self.invalidate()
-
-    size = 500_000 if self.last_full else 1
-
     # Get next batch to update
     nextCells = self.getNextCells()
     if not nextCells:
@@ -123,27 +121,23 @@ class Engine:
         raise Exception("Recalc table is not empty")
       return False
 
-    # Recalculated cells
-    recalculated: Set[Node] = set()
-
     # Update cells
     for cell in nextCells:
       self.loop += 1
-      if (self.loop % 10000 == 0 and self.loop > 1) or DEBUG:
-        print(f'Loop: {self.loop}, Recalc: {self.recalc_length()}, Cell: {self.db.colId(cell.colRef)}:{cell.rowId}')
+      if (self.loop % 30000 == 0 and self.loop > 1) or DEBUG:
+        elapsed = time.time() - self.start
+        speed = int(30000 / elapsed)
+        print(f'Loop: {self.loop}, Recalc: {self.recalc_length()}, Cell: {self.db.colId(cell.colRef)}:{cell.rowId}, Speed {speed}c/s', end='\r')
+        self.start = time.time()
       result = self.execute_formula(cell)
       if result == "retry":
         # Update this node seq
         self.increment_single(cell.colRef, cell.rowId)
       else:
         self.db.apply(result)
-        recalculated.add(cell)
+        self.removeFromRecalc(cell.colRef, cell.rowId)
+        self.invalidate()
     
-    # Remove recalculated cells from recalc table
-    self.last_full = len(recalculated) == len(nextCells)
-    self.removeFromRecalc(recalculated)
-    recalculated.clear()
-
     return True
 
 
@@ -152,14 +146,12 @@ class Engine:
 
 
   @measure
-  def removeFromRecalc(self, recalculated: Set[Node]):
-    self.db.updateMany('''
+  def removeFromRecalc(self, colRef, rowId):
+    self.db.update('''
       DELETE FROM recalc
       WHERE colRef = ? AND rowId = ?
-    ''', recalculated)
-
-    for cell in recalculated:
-      self.decrease_listeners(cell.colRef, cell.rowId)
+    ''', (colRef, rowId))
+    self.decrease_listeners(colRef, rowId)
 
 
   @measure
@@ -221,26 +213,31 @@ class Engine:
     if listeners:
       self.db.updateMany('update recalc set seq = seq + 1 where colRef = ? and rowId = ?', listeners)
 
+  
   @measure
   def get_listeners(self, colRef, rowId):
-    listeners = self.db.query('''
-      SELECT DISTINCT * FROM (
-        SELECT r.colRef, r.rowId FROM cell_graph g
-        JOIN recalc r on g.lColumn = r.colRef AND g.lRow = r.rowId
-        WHERE g.rColumn = ? AND g.rRow = ?
+    listeners = self.db.all('''
+      SELECT DISTINCT colRef, rowId FROM (
+        -- Direct dependencies
+        SELECT r.colRef, r.rowId FROM cell_graph g JOIN recalc r
+        WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
+        AND   g.rColumn = :colRef  AND g.rRow = :rowId
         UNION ALL
-        SELECT rl.colRef, rl.rowId
-        FROM cell_graph g
-        CROSS JOIN recalc rl ON g.lColumn = rl.colRef AND g.lRow = 0
-        WHERE g.rColumn = ? AND rl.rowId = ?
+        -- Identity dependencies
+        SELECT rl.colRef, rl.rowId FROM cell_graph g CROSS JOIN recalc rl
+        WHERE g.lColumn = rl.colRef AND g.lRow = 0
+        AND  g.rColumn = :colRef AND g.rRow = 0
+        AND  rl.rowId = :rowId
         UNION ALL
-        select r.colRef, r.rowId from filter_graph g
-        join recalc r on g.lColumn = r.colRef and g.lRow = r.rowId
-        where g.rColumn = ?
+        -- Filter dependencies
+        select r.colRef, r.rowId from filter_graph g join recalc r
+        WHERE g.lColumn = r.colRef and g.lRow = r.rowId
+        AND   g.rColumn = :colRef
       )
-    ''', (colRef, rowId, colRef, rowId, colRef)).fetchall()
-    
+    ''', {"colRef":colRef, "rowId": rowId})
+
     return listeners
+  
 
   @measure
   def decrease_listeners(self, colRef, rowId):
@@ -253,7 +250,7 @@ class Engine:
   @measure
   def calculate_indegree(self, colRef, rowId):
     seq = self.db.query('''
-      SELECT COUNT(*) FROM (SELECT DISTINCT * FROM (
+      SELECT COUNT(DISTINCT *) FROM (
         SELECT r2.colRef, r2.rowId FROM cell_graph g
         JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
         WHERE g.lColumn = ? AND g.lRow = ?
@@ -270,7 +267,7 @@ class Engine:
         SELECT r2.colRef, r2.rowId FROM filter_graph g
         JOIN recalc r2 ON g.rColumn = r2.colRef
         WHERE g.lColumn = ? AND g.lRow = ?
-      ))
+      )
     ''', (colRef, rowId, colRef, rowId, colRef, rowId)).fetchone()[0]
     # print(f'For cell {colRef}:{rowId} found {seq} dependencies')
     self.db.update('update recalc set seq = ? where colRef = ? and rowId = ?', (seq, colRef, rowId))
@@ -278,19 +275,19 @@ class Engine:
   @measure
   def add_to_recalc(self):
     self.db.update('''
-    INSERT OR IGNORE INTO recalc (colRef, rowId)
-    SELECT g.lColumn, g.lRow
-    FROM changes c
-    CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND c.rowId = g.rRow
-    UNION ALL
-    SELECT g.lColumn, g.lRow
-    FROM changes c
-    CROSS JOIN filter_graph g ON c.colRef = g.rColumn AND c.value = g.filter
-    UNION ALL
-    SELECT g.lColumn, c.rowId
-    FROM changes c
-    CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND g.lRow = 0
-  ''')
+      INSERT OR IGNORE INTO recalc (colRef, rowId)
+      SELECT g.lColumn, g.lRow
+      FROM changes c
+      CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND c.rowId = g.rRow
+      UNION ALL
+      SELECT g.lColumn, g.lRow
+      FROM changes c
+      CROSS JOIN filter_graph g ON c.colRef = g.rColumn AND c.value = g.filter
+      UNION ALL
+      SELECT g.lColumn, c.rowId
+      FROM changes c
+      CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND g.lRow = 0
+    ''')
 
 
     # # Calculate dependencies count
@@ -377,23 +374,38 @@ class Engine:
         add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
 
 
+
   def BulkAddRecord(self, action):
     tableId = action[1]
     rowIds = action[2]
     result = []
-    for idx, rowId in enumerate(rowIds):
-      record = dict()
-      for key in action[3].keys():
-        record[key] = action[3][key][idx]
-      result.append(self.db.apply(['AddRecord', tableId, rowId, record]))
-    
-    self.db.updateMany(f'''
-      INSERT OR IGNORE INTO recalc (colRef, rowId)
-      SELECT c.id, ?
-      FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
-      AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
-    ''', [(rowId, tableId) for rowId in result])
+    def tran():
+      for idx, rowId in enumerate(rowIds):
+        record = dict()
+        for key in action[3].keys():
+          record[key] = action[3][key][idx]
+        result.append(self.db.apply(['AddRecord', tableId, rowId, record]))
+      
+      self.db.updateMany(f'''
+        INSERT OR IGNORE INTO recalc (colRef, rowId)
+        SELECT c.id, ?
+        FROM _grist_Tables_column c WHERE c.parentId = (SELECT id FROM _grist_Tables WHERE tableId = ?)
+        AND c.isFormula = 1 AND c.formula != '' AND c.formula IS NOT NULL
+      ''', [(rowId, tableId) for rowId in result])
+    self.db.tran(tran)
     return result
+  
+
+  def BulkUpdateRecord(self, action):
+    tableId = action[1]
+    rowIds = action[2]
+    def tran():
+      for idx, rowId in enumerate(rowIds):
+        record = dict()
+        for key in action[3].keys():
+          record[key] = action[3][key][idx]
+        self.db.apply(['UpdateRecord', tableId, rowId, record])
+    self.db.tran(tran)
   
 
   def AddRecord(self, action):

@@ -262,8 +262,6 @@ class Engine(object):
     # make multiple different requests without needing to keep all the responses in memory.
     self._cached_request_keys = set()
 
-    self.loop = 0
-
   @property
   def autocomplete_context(self):
     # See the comment on _autocomplete_context in __init__ above.
@@ -751,11 +749,6 @@ class Engine(object):
     Recompute records changes in _changes_map, which is used later to generate appropriate
     BulkUpdateRecord actions, either calc (for formulas) or stored (for non-formula columns).
     """
-
-    self.loop += 1
-
-    if self.loop % 20_000 == 0 and self.loop > 10:
-      print(f'Engine._recompute_step: loop {self.loop} (node {node})')
 
     dirty_rows = self.recompute_map.get(node, None)
     if dirty_rows is None:

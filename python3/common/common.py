@@ -4,7 +4,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, TypedDict
 
 DEBUG = False
-STATS = False
+STATS = False and not DEBUG
 
 Cell = namedtuple('Cell', 'tableId colId rowId')
 Node = namedtuple('Node', 'colRef rowId')
@@ -47,13 +47,15 @@ def rel(*args):
   return args
 
 class Frame:
-  __slots__ = ['total', 'name', 'parent', 'count', 'kids']
+  __slots__ = ['total', 'name', 'parent', 'count', 'kids', 'max', 'min']
   def __init__(self, name: str, parent):
     self.total: float = 0
     self.name = name
     self.parent = parent
     self.count: int = 0
     self.kids: Dict[str, Frame] = {}
+    self.max = 0.0
+    self.min = 100000.0
 
 current: Frame = Frame('root', None)
 
@@ -75,9 +77,11 @@ def measure(func):
       return func(*args, **kwargs)
     finally:
       elapsed = time.time() - start
-      current.total += elapsed
-      current.count += 1
-      current = current.parent
+      my.total += elapsed
+      my.count += 1
+      my.max = max(current.max, elapsed)
+      my.min = min(current.min, elapsed)
+      current = my.parent
       if elapsed > 0.5:
         print(f'{name}: {elapsed:.2f}s')
   return wrapper
@@ -96,7 +100,7 @@ def print_times(frames= None, indent: int = 0):
       name = frame.name
       avg = (total / count) * 1000
       tabs = " " * (indent)
-      print(tabs + f'{name}: {count} calls, {total:.2f}s total, {avg:.6f}ms avg')
+      print(tabs + f'{name}: {count} calls, {total:.2f}s total, {avg:.6f}ms avg, max {frame.max*1000:.6f}ms, min {frame.min*1000:.6f}ms')
     print_times(list(frame.kids.values()), indent + 1)
 
 

@@ -30,6 +30,7 @@ class Database(SqlDatabase):
 
   def prepare(self):
     super().prepare()
+    # This is not needed, should be part of the migrate script
     self.update_summaries()
 
 
@@ -273,7 +274,7 @@ class Database(SqlDatabase):
         self.updateMany(f"INSERT OR IGNORE INTO `changes` (colRef, rowId, value) VALUES (?, ?, ?)", changed)
     self.tran(doUpdateRecord)
 
-
+  
   @measure
   def DeleteRecord(self, action):
     tableId = action[1]
@@ -364,7 +365,7 @@ def migrate(file):
 
     try:
       # If this database is already migrated, we can skip
-      cursor.execute("select * from graph")
+      cursor.execute("select * from recalc limit 1")
       cursor.close()
       return
     except sqlite3.OperationalError:

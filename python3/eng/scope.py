@@ -7,7 +7,6 @@ import textwrap
 from typing import Any, Dict, List, Set
 from common import DEBUG, Cell, Edge, Node, measure, make_formula_body
 from database import Database
-from graph import add_edge, has_edge
 from eng import functions
 
 class Scope:
@@ -169,7 +168,7 @@ class UserTable:
             (db.colRef(scope.tableId, filterCol), 'n') # That can be read from this table filterCol column in current row
           )
         )
-        add_edge(self.scope.db, byFilter)
+        # add_edge(self.scope.db, byFilter)
 
       # Row ids for each of the record, can be read from this cell
       relation = (scope.tableId, scope.colId, 'n')
@@ -187,7 +186,7 @@ class UserTable:
         
         # Lookups are different, they are allowed to be recalculated 2 times as they don't report
         # a dependency upfront.
-        add_edge(self.scope.db, byValue)
+        # add_edge(self.scope.db, byValue)
 
 
     for filterCol, filterValue in kwargs.items():
@@ -199,7 +198,7 @@ class UserTable:
           0, db.colRef(self.tableId, filterCol), filterValue
         )
       )
-      add_edge(self.scope.db, byFilter)
+      # add_edge(self.scope.db, byFilter)
     
     return RecList(self.scope, self.tableId, rowIds, None)
 

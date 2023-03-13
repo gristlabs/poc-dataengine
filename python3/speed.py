@@ -5,7 +5,7 @@ from common.common import clear_times
 from database import Database
 from eng import Engine
 
-count = 50000
+count = 30000
 
 def main(file = None):
   with Database(file, True) as db:
@@ -19,25 +19,25 @@ def main(file = None):
 
 
       # Add first record, to generate a graph.
-      en.apply(['AddRecord', 'Orders', None, {'Price': 0}])
+      # en.apply(['AddRecord', 'Orders', None, {'Price': 0}])
 
       def add():
         # Generate many orders
         for i in range(count):
           # Applying action directly doesn't trigger recalculation
-          en.apply(['AddRecord', 'Orders', None, {'Price': i % 100}])
+          en.apply(['AddRecord', 'Orders', None, {'Price': i}])
       
       start = time.time()
       db.tran(add)
 
       print(f'Added {count} records in {time.time() - start} seconds.')
-      print_times()
+      # print_times()
 
       def up():
         # Generate many orders
         for i in range(count):
           # Applying action directly doesn't trigger recalculation
-          en.db.apply(['UpdateRecord', 'Orders', i + 1, {'Price': -i}])
+          en.db.apply(['UpdateRecord', 'Orders', i + 1, {'Price': 10 + i}])
         en.recalculate()
       
       
@@ -84,5 +84,5 @@ if __name__ == "__main__":
   # for cc in [100, 1000, 10000, 20000, 30000, 40000, 50000]:
   #   count = cc
   #   print(f'Count: {count}')
-  main() 
+  main("speed.db") 
   print_times()

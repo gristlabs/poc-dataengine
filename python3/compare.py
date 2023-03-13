@@ -62,6 +62,32 @@ run(lambda: bulk_test(get_old()), lambda: bulk_test(get_new()))
 
 ################################################################################
 
+print("### Updating records one by one with 2 formulas with identity relation test 30k rows")
+
+def update_test(en):
+  en.apply([
+      ['AddTable', 'Table1', []],
+      ['AddColumn', 'Table1', 'A', {'type': 'Int' }],
+      ['AddColumn', 'Table1', 'B', {'type': 'Int', 'formula': '$A + 1', 'isFormula': True}],
+      ['AddColumn', 'Table1', 'C', {'type': 'Int', 'formula': '$A + $B', 'isFormula': True}],
+    ])
+
+  vals = [i for i in range(count)]
+  actions = ['BulkAddRecord', 'Table1', [None] * count, {'A': vals}]
+  en.apply(actions)
+  elapsed = start()
+
+  for i in range(count):
+    en.apply(['UpdateRecord', 'Table1', i + 1, {'A': i + 10}])
+
+  return elapsed()
+
+count = 30_000
+run(lambda: update_test(get_old()), lambda: update_test(get_new()))
+
+
+################################################################################
+
 print("### Triggering update of 30k records by updating a single referenced record")
 
 count = 30_000
@@ -149,7 +175,7 @@ print(f'Old is {new_time / old_time:.2f} times faster than new one.')
 
 ################################################################################
 
-print("### Recalculate 5k rows with a previous formula")
+print("### Recalculate 20k rows with a previous formula")
 
 count = 20_000
 def parent_test(en):

@@ -69,7 +69,7 @@ def load(file):
 
 def load_new(file, calculate = True):
   file = os.path.abspath(file)
-  copy = file + ".test.grist"
+  copy = file + ".test.db"
   os.unlink(copy) if os.path.exists(copy) else None
   clear_db_state(copy) if os.path.exists(copy) else None
   shutil.copy(file, copy)

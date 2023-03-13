@@ -125,14 +125,13 @@ class SqlDatabase:
         value BLOB,
         PRIMARY KEY(colRef, rowId)
       )''')
-    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, status INTEGER, seq INTEGER DEFAULT 0, PRIMARY KEY(colRef, rowId))')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, seq INTEGER DEFAULT 0, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column
         (id INTEGER PRIMARY KEY, parentId INTEGER, colId TEXT, type TEXT, formula TEXT, isFormula BOOL, summarySourceCol INTEGER DEFAULT 0)
     ''')
     self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_auto ON "recalc" ("colRef", "rowId")')
-    self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_status ON "recalc" ("status", "colRef", "rowId")')
     self._sql.execute('CREATE UNIQUE INDEX IF NOT EXISTS recalc_seq ON "recalc" ("seq", "colRef", "rowId")')
 
     # Schema for graph
@@ -188,13 +187,6 @@ class SqlDatabase:
       )
     ''')
 
-    self._sql.execute('''
-      CREATE INDEX IF NOT EXISTS graph_4 ON filter_graph (
-        rColumn
-      )
-    ''')
-
-
     self._sql.execute(f'''CREATE VIEW IF NOT EXISTS debug_recalc AS
       select 
         lt.tableId as tableId,
@@ -231,7 +223,14 @@ class SqlDatabase:
     );
     CREATE INDEX IF NOT EXISTS "cell_graph_i2" ON "cell_graph" (
       "rRow",
-      "rColumn"
+      "rColumn",
+      "lColumn",
+      "lRow"
+    );
+    CREATE INDEX IF NOT EXISTS "cell_graph_i3" ON "cell_graph" (
+      "rColumn",
+      "lRow",
+      "lColumn"
     );
     CREATE INDEX IF NOT EXISTS "formulas" ON "_grist_Tables_column" (
       "parentId",
@@ -251,6 +250,16 @@ class SqlDatabase:
       "colId",
       "parentId"
     );
+    CREATE INDEX IF NOT EXISTS "filter_2" ON "filter_graph" (
+      "rColumn",
+      "filter",
+      "lColumn",
+      "lRow"
+    );
+    CREATE INDEX IF NOT EXISTS "changes_value" ON "changes" (
+      "colRef",
+      "value"
+    );
     ''')
 
 
@@ -258,6 +267,7 @@ class SqlDatabase:
     self._sql.isolation_level = None
     if not DEBUG:
       self._sql.execute('PRAGMA encoding="UTF-8"')
+      # self._sql.execute('PRAGMA journal_mode = DELETE;')
       self._sql.execute('PRAGMA journal_mode = WAL;')
       self._sql.execute('PRAGMA synchronous = OFF;')
       self._sql.execute('PRAGMA trusted_schema = OFF;')
