@@ -4,7 +4,6 @@ from typing import List, Set
 from common import Cell, Edge, Node, measure
 from common.common import DEBUG
 from database import Database
-from graph import add_edge
 from common import replace_dollar_attrs
 from .scope import Scope, OrderCellError
 
@@ -116,13 +115,11 @@ class Engine:
   def recalculateBatch(self):
     # Get next batch to update
     nextCells = self.getNextCells()
-    if not nextCells:
-      if self.recalc_length() > 0:
-        raise Exception("Recalc table is not empty")
-      return False
 
+    has_cells = False
     # Update cells
-    for cell in nextCells:
+    for cell in (Node(*x) for x in nextCells):
+      has_cells = True
       self.loop += 1
       if (self.loop % 30000 == 0 and self.loop > 1) or DEBUG:
         elapsed = time.time() - self.start
@@ -137,6 +134,13 @@ class Engine:
         self.db.apply(result)
         self.removeFromRecalc(cell.colRef, cell.rowId)
         self.invalidate()
+
+    nextCells.close()
+
+    if not has_cells:
+      if self.recalc_length() > 0:
+        raise Exception("Recalc table is not empty")
+      return False
     
     return True
 
@@ -208,15 +212,12 @@ class Engine:
   @measure
   def increment_listeners(self, colRef, rowId):
     listeners = self.get_listeners(colRef, rowId)
-
-    # print(f'For cell {colRef}:{rowId} found {len(listeners)} listeners')
-    if listeners:
-      self.db.updateMany('update recalc set seq = seq + 1 where colRef = ? and rowId = ?', listeners)
+    self.db.updateMany('update recalc set seq = seq + 1 where colRef = ? and rowId = ?', listeners)
+    listeners.close()
 
   
-  @measure
   def get_listeners(self, colRef, rowId):
-    listeners = self.db.all('''
+    listeners = self.db._sql.execute('''
       SELECT DISTINCT colRef, rowId FROM (
         -- Direct dependencies
         SELECT r.colRef, r.rowId FROM cell_graph g JOIN recalc r
@@ -242,10 +243,8 @@ class Engine:
   @measure
   def decrease_listeners(self, colRef, rowId):
     listeners = self.get_listeners(colRef, rowId)
-
-    # print(f'For cell {colRef}:{rowId} found {len(listeners)} listeners')
-    if listeners:
-      self.db.updateMany('update recalc set seq = seq - 1 where colRef = ? and rowId = ? and seq > 0', listeners)
+    self.db.updateMany('update recalc set seq = seq - 1 where colRef = ? and rowId = ? and seq > 0', listeners)
+    listeners.close()
 
   @measure
   def calculate_indegree(self, colRef, rowId):
@@ -290,25 +289,6 @@ class Engine:
     ''')
 
 
-    # # Calculate dependencies count
-    # self.db.update('''
-    #   UPDATE recalc r
-    #   SET seq = (
-    #     SELECT COUNT(*) FROM (
-    #       SELECT DISTINCT r2.colRef, r2.rowId FROM cell_graph g
-    #       JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
-    #       WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
-
-    #       UNION
-
-    #       SELECT DISTINCT r2.colRef, r2.rowId FROM filter_graph g
-    #       JOIN recalc r2 ON g.rColumn = r2.colRef
-    #       WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
-    #     )
-    #   )
-    #   WHERE seq IS NULL
-    # ''')
-
   @measure
   def clear_changes(self):
     self.db.clear()
@@ -333,14 +313,13 @@ class Engine:
         self.AddRecord(['AddRecord', summary_tableId, None, dict(zip(columns, row))])
   
 
-  @measure
   def getNextCells(self, count=10000):
-    result = self.db.all(f'''
+    result = self.db._sql.execute(f'''
       select colRef, rowId from recalc
       where seq = 0
       limit {count}
     ''')
-    return [Node(x[0], x[1]) for x in result]
+    return result
 
 
   @measure
@@ -366,13 +345,7 @@ class Engine:
   @measure
   def AddTable(self, action):
     self.db.apply(action)
-    db = self.db
-    tableId = action[1]
     self.readSchema()
-    for colId, colInfo in self.tables[tableId].items():
-      if colId != "_id" and colInfo.get("isFormula", False):
-        add_edge(self.db, Edge(db.colRef(tableId, colId), 'n', db.colRef(tableId, "id"), 'n'))
-
 
 
   def BulkAddRecord(self, action):

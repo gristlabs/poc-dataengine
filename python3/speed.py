@@ -44,6 +44,7 @@ def main(file = None):
       # Start measuring time
       print("Start....")
       clear_times()
+      en.loop = 0
       start = time.time()
 
       # And now recalculate
@@ -54,6 +55,7 @@ def main(file = None):
 
 
       # Print the time
+      print('Total loops %s' % en.loop)
       print("Updated in: %fs %ims" % (end - start, (end - start) * 1000))
 
 

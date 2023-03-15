@@ -28,9 +28,11 @@ class SqlDatabase:
     self.schema_cache = dict() # schema cache, cleared after every schema action
     self.open()
 
+
   def execute(self, sql, args):
     runner = self.cursor if self.cursor else self._sql
     return runner.execute(sql, args)
+
 
   @measure
   def update(self, sql, arg: Any=None):
