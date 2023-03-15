@@ -12,6 +12,7 @@ jdcal==1.4.1
 lazy-object-proxy==1.6.0
 openpyxl==3.0.10
 phonenumberslite==8.12.57
+psutil==5.9.4
 pure-eval==0.2.2
 pycodestyle==2.10.0
 python-dateutil==2.8.2
