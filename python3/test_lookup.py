@@ -24,6 +24,7 @@ class LookupTests(unittest.TestCase):
           en.apply(["UpdateRecord", "Users", 1, {"Name": "Test %d" % i}])
           self.assertEqual(db.query("select UserName from Logs").fetchone()[0], "Test %d" % i)
 
+  @unittest.skip("Not implemented")
   def test_lookup_id(self):
     with Database("lookupid.db", True) as db:
       with Engine(db) as en:

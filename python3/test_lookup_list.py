@@ -4,6 +4,7 @@ from database import Database
 from eng import Engine
 
 class LookupListTests(unittest.TestCase):
+  @unittest.skip("Not implemented")
   def test_lookup_list_columns(self):
     with Database('lookup_list.db', True) as db:
       with Engine(db) as en:

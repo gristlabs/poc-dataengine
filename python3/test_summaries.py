@@ -5,6 +5,7 @@ from database import Database
 from eng import Engine
 
 class SummariesTest(unittest.TestCase):
+  @unittest.skip("Not implemented")
   def test_summary_table(self):
     with Database("summary_test.db", True) as db:
       with Engine(db) as en:

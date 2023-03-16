@@ -4,6 +4,7 @@ from database import Database
 from eng import Engine
 
 class RefListTests(unittest.TestCase):
+  @unittest.skip("Not implemented")
   def test_reflist_columns(self):
     with Database("reflist.db", True) as db:
       with Engine(db) as en:

@@ -11,15 +11,15 @@ def parent_test(en):
   en.apply([
       ['AddTable', 'Orders', []],
       ['AddColumn', 'Orders', 'Value', {'type': 'Int' }],
-      ['AddColumn', 'Orders', 'Previous', {'type': 'Ref:Orders', 'formula': 'Orders.lookupOne(id=($id - 1))', 'isFormula': True}],
-      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Value + ($Previous.Total if $id > 1 else 0)', 'isFormula': True}],
+      ['AddColumn', 'Orders', 'Previous', {'type': 'Ref:Orders', 'formula': 'Orders.lookupOne(id=($id + 1))', 'isFormula': True}],
+      ['AddColumn', 'Orders', 'Total', {'type': 'Int', 'formula': '$Value + ($Previous.Total if $Previous.id else 0)', 'isFormula': True}],
     ])
   actions = ['BulkAddRecord', 'Orders', [None] * count, {'Value': [1] * count}]
   en.apply(actions)
   clear_times()
   print('Triggering cascade')
   elapsed = start()
-  en.apply(['UpdateRecord', 'Orders', 1, {'Value': 100}])
+  en.apply(['UpdateRecord', 'Orders', count, {'Value': 100}])
   return elapsed()
   
 os.unlink("a.db") if os.path.exists("a.db") else None
