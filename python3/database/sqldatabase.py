@@ -127,7 +127,7 @@ class SqlDatabase:
         value BLOB,
         PRIMARY KEY(colRef, rowId)
       )''')
-    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, seq INTEGER DEFAULT 0, PRIMARY KEY(colRef, rowId))')
+    self._sql.execute('CREATE TABLE IF NOT EXISTS recalc (colRef Integer, rowId INTEGER, seq INTEGER DEFAULT NULL, PRIMARY KEY(colRef, rowId))')
     self._sql.execute('CREATE TABLE IF NOT EXISTS _grist_Tables (id INTEGER PRIMARY KEY, tableId TEXT, summarySourceTable INTEGER DEFAULT 0)')
     self._sql.execute('''
       CREATE TABLE IF NOT EXISTS _grist_Tables_column

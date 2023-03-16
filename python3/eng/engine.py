@@ -160,49 +160,18 @@ class Engine:
 
   @measure
   def invalidate(self):
-    self.invalidate_summaries()
     self.invalidate_cells()
+    self.invalidate_summaries()
     self.clear_changes()
 
   
-  @measure
-  def calculate_indegree_full(self):
-    self.db.update('''
-      update recalc set seq = (
-          SELECT COUNT(*) FROM (SELECT DISTINCT * FROM (
-          SELECT r2.colRef, r2.rowId FROM cell_graph g
-          JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
-          WHERE g.lColumn = recalc.colRef AND g.lRow = recalc.rowId
-
-          UNION ALL
-
-          SELECT rr.colRef, rr.rowId FROM cell_graph g
-          JOIN recalc rr ON g.rColumn = rr.colRef AND g.lRow = 0
-          JOIN recalc rl on rr.rowId = rl.rowId and g.lColumn = rl.colRef
-          WHERE g.lColumn = recalc.colRef AND rl.rowId = recalc.rowId
-
-          UNION ALL
-
-          SELECT r2.colRef, r2.rowId FROM filter_graph g
-          JOIN recalc r2 ON g.rColumn = r2.colRef
-          WHERE g.lColumn = recalc.colRef AND g.lRow = recalc.rowId
-        ))
-      )
-      where seq is null
-    ''')
 
   @measure
   def invalidate_cells(self):
     self.add_to_recalc()
-
-    # Now for every added cell increment its listeners and calculate dependencies count
-    for (colRef, rowId) in self.db.all('select colRef, rowId from recalc where `seq` is null'):
-      # Now increment every listener
+    for (colRef, rowId) in self.db._sql.execute('select colRef, rowId from recalc where `seq` is null'):
       self.calculate_indegree(colRef, rowId)
-
       self.increment_listeners(colRef, rowId)
-
-    # self.calculate_indegree_full()
 
 
   def increment_single(self, colRef, rowId):
@@ -218,20 +187,20 @@ class Engine:
   
   def get_listeners(self, colRef, rowId):
     listeners = self.db._sql.execute('''
-      SELECT DISTINCT colRef, rowId FROM (
+      SELECT colRef, rowId FROM (
         -- Direct dependencies
-        SELECT r.colRef, r.rowId FROM cell_graph g JOIN recalc r
+        SELECT DISTINCT r.colRef, r.rowId FROM cell_graph g JOIN recalc r
         WHERE g.lColumn = r.colRef AND g.lRow = r.rowId
         AND   g.rColumn = :colRef  AND g.rRow = :rowId
-        UNION ALL
+        UNION
         -- Identity dependencies
         SELECT rl.colRef, rl.rowId FROM cell_graph g CROSS JOIN recalc rl
         WHERE g.lColumn = rl.colRef AND g.lRow = 0
         AND  g.rColumn = :colRef AND g.rRow = 0
         AND  rl.rowId = :rowId
-        UNION ALL
+        UNION
         -- Filter dependencies
-        select r.colRef, r.rowId from filter_graph g join recalc r
+        SELECT r.colRef, r.rowId from filter_graph g join recalc r
         WHERE g.lColumn = r.colRef and g.lRow = r.rowId
         AND   g.rColumn = :colRef
       )
@@ -246,22 +215,23 @@ class Engine:
     self.db.updateMany('update recalc set seq = seq - 1 where colRef = ? and rowId = ? and seq > 0', listeners)
     listeners.close()
 
+
   @measure
   def calculate_indegree(self, colRef, rowId):
     seq = self.db.query('''
-      SELECT COUNT(DISTINCT *) FROM (
-        SELECT r2.colRef, r2.rowId FROM cell_graph g
+      SELECT COUNT(*) FROM (
+        SELECT DISTINCT r2.colRef, r2.rowId FROM cell_graph g
         JOIN recalc r2 ON g.rColumn = r2.colRef AND g.rRow = r2.rowId
         WHERE g.lColumn = ? AND g.lRow = ?
 
-        UNION ALL
+        UNION
 
         SELECT rr.colRef, rr.rowId FROM cell_graph g
         JOIN recalc rr ON g.rColumn = rr.colRef AND g.lRow = 0
         JOIN recalc rl on rr.rowId = rl.rowId and g.lColumn = rl.colRef
         WHERE g.lColumn = ? AND rl.rowId = ?
 
-        UNION ALL
+        UNION
 
         SELECT r2.colRef, r2.rowId FROM filter_graph g
         JOIN recalc r2 ON g.rColumn = r2.colRef
@@ -275,17 +245,22 @@ class Engine:
   def add_to_recalc(self):
     self.db.update('''
       INSERT OR IGNORE INTO recalc (colRef, rowId)
-      SELECT g.lColumn, g.lRow
-      FROM changes c
-      CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND c.rowId = g.rRow
-      UNION ALL
-      SELECT g.lColumn, g.lRow
-      FROM changes c
-      CROSS JOIN filter_graph g ON c.colRef = g.rColumn AND c.value = g.filter
-      UNION ALL
+
       SELECT g.lColumn, c.rowId
       FROM changes c
       CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND g.lRow = 0
+
+      UNION
+
+      SELECT g.lColumn, g.lRow
+      FROM changes c
+      CROSS JOIN cell_graph g ON c.colRef = g.rColumn AND c.rowId = g.rRow
+      
+      UNION
+
+      SELECT g.lColumn, g.lRow
+      FROM changes c
+      CROSS JOIN filter_graph g ON c.colRef = g.rColumn AND c.value = g.filter
     ''')
 
 
