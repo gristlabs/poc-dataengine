@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Entry point. Swap DummyEngine for your own Engine subclass."""
+"""Entry point. Uses SQLite-backed experiment engine."""
 from plumbing.boot import boot
-from dummy import DummyEngine
+from experiment import ExperimentEngine
 
-boot(DummyEngine())
+boot(ExperimentEngine())
