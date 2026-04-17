@@ -41,21 +41,19 @@ class SqlStore:
     def add_column(self, table_id, col_id):
         try:
             self._sql.execute(f'ALTER TABLE "{table_id}" ADD COLUMN "{col_id}"')
-        except sqlite3.OperationalError:
-            pass  # column already exists
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e).lower():
+                raise
 
     def remove_column(self, table_id, col_id):
-        # SQLite < 3.35 doesn't support DROP COLUMN; we just leave it
         try:
             self._sql.execute(f'ALTER TABLE "{table_id}" DROP COLUMN "{col_id}"')
-        except sqlite3.OperationalError:
-            pass
+        except sqlite3.OperationalError as e:
+            if "no such column" not in str(e).lower():
+                raise
 
     def rename_column(self, table_id, old_col, new_col):
-        try:
-            self._sql.execute(f'ALTER TABLE "{table_id}" RENAME COLUMN "{old_col}" TO "{new_col}"')
-        except sqlite3.OperationalError:
-            pass
+        self._sql.execute(f'ALTER TABLE "{table_id}" RENAME COLUMN "{old_col}" TO "{new_col}"')
 
     def has_table(self, table_id):
         r = self._sql.execute(
@@ -132,6 +130,12 @@ class SqlStore:
 
         return result
 
+    def column_values(self, table_id, col_id):
+        """Return all values of a single column as a list."""
+        if not self.has_table(table_id):
+            return []
+        return [r[0] for r in self._sql.execute(f'SELECT "{col_id}" FROM "{table_id}" ORDER BY id').fetchall()]
+
     def row_count(self, table_id):
         if not self.has_table(table_id):
             return 0
@@ -194,18 +198,17 @@ class SqlStore:
         return old_values
 
 
+_LIST_PREFIX = "\x00L:"
+
 def _encode(val):
-    """Encode a value for SQLite storage."""
+    """Encode a value for SQLite storage. Lists get a prefix to distinguish from strings."""
     if isinstance(val, list):
-        return json.dumps(val)
+        return _LIST_PREFIX + json.dumps(val)
     return val
 
 
 def _decode(val):
     """Decode a value from SQLite storage."""
-    if isinstance(val, str) and val.startswith("["):
-        try:
-            return json.loads(val)
-        except (json.JSONDecodeError, ValueError):
-            pass
+    if isinstance(val, str) and val.startswith(_LIST_PREFIX):
+        return json.loads(val[len(_LIST_PREFIX):])
     return val

@@ -1,29 +1,11 @@
 """
 Experimental engine — SQLite-backed storage, no formulas yet.
-
-Same behavior as the dummy engine, but all data lives in SQLite
-instead of in-memory dicts.
 """
 import sys
 
 from engine import Engine
 from store import SqlStore
-
-
-# All _grist_ metadata tables the server expects to load.
-META_TABLES = [
-    "_grist_ACLMemberships", "_grist_ACLPrincipals",
-    "_grist_ACLResources", "_grist_ACLRules",
-    "_grist_Attachments", "_grist_Cells",
-    "_grist_DocInfo", "_grist_External_database",
-    "_grist_External_table", "_grist_Filters",
-    "_grist_Imports", "_grist_Pages",
-    "_grist_REPL_Hist", "_grist_Shares",
-    "_grist_TabBar", "_grist_TabItems",
-    "_grist_TableViews", "_grist_Triggers",
-    "_grist_Validations", "_grist_Views",
-    "_grist_Views_section", "_grist_Views_section_field",
-]
+from plumbing.actions import META_TABLES, ActionCollector
 
 
 class ExperimentEngine(Engine):
@@ -49,14 +31,11 @@ class ExperimentEngine(Engine):
         return ["TableData", table_id, row_ids, data]
 
     def get_table_stats(self):
-        stats = {"num_user_tables": 0, "total": 0}
-        # Read table list from _grist_Tables
-        tables_data = self.db.fetch_table("_grist_Tables")
-        for tid in tables_data.get("tableId", []):
-            n = self.db.row_count(tid)
-            stats[f"{tid}_rows"] = n
-            stats["total"] += n
-            stats["num_user_tables"] += 1
+        rc = self._row_count()
+        stats = {"num_user_tables": len(rc) - 1, "total": rc["total"]}
+        for tid, n in rc.items():
+            if tid != "total":
+                stats[f"{tid}_rows"] = n
         return stats
 
     def apply_user_actions(self, actions, user=None):
@@ -77,8 +56,7 @@ class ExperimentEngine(Engine):
 
     def _row_count(self):
         rc = {"total": 0}
-        tables_data = self.db.fetch_table("_grist_Tables")
-        for tid in tables_data.get("tableId", []):
+        for tid in self.db.column_values("_grist_Tables", "tableId"):
             n = self.db.row_count(tid)
             rc[tid] = n
             rc["total"] += n
@@ -287,34 +265,3 @@ class ExperimentEngine(Engine):
                  "views": [{"id": view_id, "sections": [section_id]}]})
 
 
-class ActionCollector:
-    """Builds the ActionGroup dict that Grist expects."""
-
-    def __init__(self):
-        self.stored = []
-        self.directs = []
-        self.calc = []
-        self.undos = []
-        self.ret_values = []
-
-    def store(self, doc_action, direct=True):
-        self.stored.append([0, doc_action])
-        self.directs.append([0, direct])
-
-    def undo(self, doc_action):
-        self.undos.append([0, doc_action])
-
-    def ret(self, value):
-        self.ret_values.append(value)
-
-    def result(self, row_count):
-        return {
-            "rowCount": row_count,
-            "envelopes": [{"recipients": ["#ALL"]}],
-            "stored": self.stored,
-            "direct": self.directs,
-            "calc": self.calc,
-            "undo": self.undos,
-            "retValues": self.ret_values,
-            "rules": [],
-        }
