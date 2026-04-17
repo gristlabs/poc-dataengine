@@ -1256,11 +1256,15 @@ function getAbsolutePaths(options: ISandboxOptions) {
   if (options.importDir) {
     options.importDir = realpathSync(options.importDir);
   }
+  const engineName = process.env.GRIST_DATA_ENGINE || "grist";
+  const engineDir = path.isAbsolute(engineName)
+    ? engineName                                          // full path: use as-is
+    : path.join(sandboxDir, engineName);                   // simple name: look in sandbox/
   return {
     sandboxDir,
     importDir: options.importDir,
-    main: process.env.GRIST_ENGINE_ENTRY || path.join(sandboxDir, "grist/main.py"),
-    engine: process.env.GRIST_ENGINE_PATH || path.join(sandboxDir, "grist"),
+    main: path.join(engineDir, "main.py"),
+    engine: engineDir,
   };
 }
 
